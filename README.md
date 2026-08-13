@@ -10,6 +10,8 @@
 
 **DeepSeek with hands. Release the pod.**
 
+## What Whale Code is
+
 Whale Code is an open-source, DeepSeek-native coding agent for the terminal.
 It explores repositories, edits files, runs commands, manages Git worktrees,
 uses MCP servers and plugins, delegates to specialist agents, and verifies its
@@ -18,6 +20,21 @@ own work through an interactive TUI or a headless CLI.
 Whale is not a generic model wrapper. Its model catalog, request shape,
 reasoning controls, context policy, orchestration, and recovery behavior are
 designed around DeepSeek.
+
+## Why it exists
+
+DeepSeek users deserve an agent built for the model, not a wrapper retrofitted
+around it. Most coding agents bolt DeepSeek onto a harness designed for another
+provider: prompt templates, request shapes, and reasoning controls still carry
+that provider's assumptions, and its cloud services stay wired into the
+product.
+
+Whale takes the opposite approach: everything from the model catalog to
+recovery behavior is DeepSeek-native, and there is no vendor cloud to depend
+on, authenticate against, or phone home to. Rather than rebuild a terminal,
+sandbox, and tool runtime from scratch, Whale began from the public Grok Build
+harness — then removed every xAI service path and replaced the provider
+assumptions with a fail-closed DeepSeek policy (see [Fork origin](#fork-origin)).
 
 ## Product contract
 
@@ -41,24 +58,37 @@ designed around DeepSeek.
   in this distribution. The inherited hosted-search tool is also disabled;
   direct URL fetch and user-configured MCP tools remain available.
 
-## Quick start
+## Install
 
-### Build
+### Prebuilt binaries
+
+Download the archive for your platform from
+[GitHub Releases](https://github.com/klairdev/whale-code/releases): `.tar.gz`
+on macOS and Linux, `.zip` on Windows, each released with a SHA-256 checksum.
+Verify the checksum before extracting, then put `whale` (`whale.exe` on
+Windows) on your `PATH`. See [docs/INSTALL.md](docs/INSTALL.md) for
+per-platform commands.
+
+### Build from source
 
 Requirements:
 
-- the Rust toolchain pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
-- [DotSlash](https://dotslash-cli.com) for hermetic build tools in `bin/`
-- `protoc` when DotSlash cannot resolve the pinned copy
+- Rust 1.94.0, pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
+- [DotSlash](https://dotslash-cli.com) for the hermetic `bin/protoc`, or a
+  system `protoc`
 
 ```sh
-cargo install dotslash
-cargo build -p xai-grok-pager-bin --release
+cargo install dotslash --locked --version 0.5.7
+cargo build -p xai-grok-pager-bin --release --locked
 install -m 0755 target/release/whale ~/.local/bin/whale
 ```
 
-The package retains inherited internal crate names so upstream security fixes
-remain reviewable; the built product and executable are named `whale`.
+There is no `cargo install` route for Whale itself — only DotSlash is
+installed that way. The package retains inherited internal crate names so
+upstream security fixes remain reviewable; the built executable is named
+`whale`.
+
+## Usage
 
 ### Authenticate
 
@@ -74,7 +104,16 @@ shells:
 export DEEPSEEK_API_KEY='...'
 ```
 
-### Use
+### Run missions
+
+`whale` opens the interactive session. The first-class mission commands are:
+
+- `whale run "<task>"` — complete and verify an engineering task
+- `whale review [target]` — independent read-only review; add `--fix` to apply
+  validated fixes
+- `whale audit [target]` — security, reliability, and architecture audit; add
+  `--fix` to apply validated fixes
+- `whale swarm "<task>"` — run a bounded parallel pod
 
 ```sh
 whale
@@ -104,6 +143,53 @@ active scheduler but cannot raise the hard ceiling chosen at launch.
 | high | planner, parallel builders, test + review | V4 Pro, max thinking |
 | leviathan | bounded specialist pod + critics + synthesis | V4 Pro, max thinking |
 
+DeepSeek's native reasoning effort is a separate wire-level control:
+`--thinking-effort low|high|max` (also accepted as `--reasoning-effort`).
+
+## Key features
+
+### Terminal UX
+
+- fullscreen TUI with the Abyss theme, plus a native-scrollback minimal
+  renderer
+- headless text, JSON, and JSONL output, and a local
+  `whale agent stdio|serve` interface
+
+### Missions & orchestration
+
+- first-class `run`, `review`, `audit`, and `swarm` missions
+- deterministic adaptive effort with hard caps on parallel/total agents,
+  model, thinking, and turns
+- specialist role topology (planner, researcher, builders, reviewer, test,
+  security) with isolated Git worktrees
+
+### Tools & Git
+
+- file read, search, patch, and create with protected-path approval
+- shell execution, background tasks, and cancellation
+- Git status, diffs, checkpoints, and worktrees
+- automatic build, test, lint, review, and security loops
+- durable sessions with branching, rewind, compaction, and project memory
+
+### Extensions
+
+- MCP tools, resources, prompts, and OAuth with permission-aware connectors
+- Agent Skills, plugins, hooks, and custom agents
+- marketplace installs require commit-SHA pins by default
+
+### Safety & privacy
+
+- permission rules and sandbox profiles
+- review and audit run read-only by runtime policy
+- DeepSeek keys come only from `DEEPSEEK_API_KEY` or the OS credential vault
+- no xAI authentication, billing, telemetry, or update paths in this
+  distribution
+
+### Reproducible releases
+
+- 5-platform CI with SHA-256 manifests and GitHub/Sigstore provenance
+  attestations
+
 ## What ships
 
 - repository discovery and instruction loading
@@ -119,17 +205,6 @@ active scheduler but cannot raise the hard ceiling chosen at launch.
 - adaptive DeepSeek effort routing and bounded multi-agent orchestration
 - reproducible release packaging, checksums, and build-provenance attestations
 
-Whale reads project guidance in this order:
-
-1. `WHALE.md`
-2. `AGENTS.md`
-3. optional `CLAUDE.md` compatibility
-
-Native project extensions live in `.whale/skills/`, `.whale/agents/`,
-`.whale/rules/`, and `.whale/config.toml`. Existing Agent Skills, MCP
-configuration, and common Claude-compatible plugin layouts can be imported
-without making Claude a supported inference provider.
-
 ## Core commands
 
 ```text
@@ -141,12 +216,16 @@ whale audit [target]      Security, reliability, and architecture audit
 whale swarm <task>        Run a bounded parallel pod
 whale doctor              Diagnose terminal and local runtime support
 whale models              Show the enforced DeepSeek catalog
-whale sessions            Find and resume durable sessions
+whale sessions            List, search, or delete durable sessions
 whale mcp                 Manage MCP servers
 whale plugin              Manage plugins and explicit marketplace sources
 whale worktree            Manage isolated Git worktrees
 whale completions <shell> Generate shell completion scripts
 ```
+
+Resume a session with `whale --resume [<session-id-or-title>]` or
+`whale --continue` (the most recent session for the current directory);
+`whale sessions` itself only lists, searches, and deletes.
 
 Inside a session, type `/` to discover context-aware commands. Important
 workflows include `/plan`, `/model`, `/thinking`, `/effort`,
@@ -175,9 +254,57 @@ default = "ask"
 require_sha = true
 ```
 
+Instruction files are read in this precedence order:
+
+1. `WHALE.md`
+2. `WHALE.local.md`
+3. `AGENTS.md` (with `AGENT.md` / `Agents.md` variants)
+4. optional `CLAUDE.md` compatibility, gated off by default
+
+Project state lives in `.whale/config.toml`, `.whale/skills/`,
+`.whale/agents/`, and `.whale/rules/`. User state lives in `~/.whale/`,
+overridable with `WHALE_HOME`. Existing Agent Skills, MCP configuration, and
+common Claude-compatible plugin layouts can be imported without making Claude
+a supported inference provider.
+
+Environment variables:
+
+- `DEEPSEEK_API_KEY` — API key for CI and ephemeral shells
+- `WHALE_HOME` — override the user state directory
+- `WHALE_SANDBOX` — startup sandbox profile
+- `WHALE_MAX_CONCURRENT_SUBAGENTS`, `WHALE_MAX_TOTAL_SUBAGENTS` —
+  orchestration caps
+
+Credentials are stored in the operating-system vault only: macOS Keychain,
+Windows Credential Manager, or the Linux secret service (service name
+`dev.whalecode.cli`).
+
 Whale supports user, project, local-project, system, and managed policy layers.
 Managed settings can narrow permissions and marketplace sources, but they
 cannot add a non-DeepSeek model or redirect the direct inference route.
+
+## Demo
+
+A scripted walkthrough lives at [docs/demo.md](docs/demo.md) and is runnable
+via `scripts/demo.sh`. If present, a terminal recording of the same walkthrough
+appears at `docs/demo.cast`.
+
+## Fork origin
+
+Whale Code began from the public Grok Build harness
+([`xai-org/grok-build`](https://github.com/xai-org/grok-build), pinned at
+commit `be713136d2a69080743a3f6b3c72077057e5948f` and recorded in
+[`SOURCE_REV`](SOURCE_REV)) to start from a mature terminal, sandbox, and tool
+runtime. Its xAI inference, authentication, billing, sharing, telemetry, and
+update paths are all disabled in this distribution, and a fail-closed DeepSeek
+model policy replaced the provider assumptions at the composition boundary.
+Inherited `xai-grok-*` crate names are kept deliberately so upstream security
+merges stay reviewable. Whale Code is Apache-2.0, with attribution and
+provenance in [`UPSTREAM.md`](UPSTREAM.md),
+[`THIRD-PARTY-NOTICES`](THIRD-PARTY-NOTICES), and [`SOURCE_REV`](SOURCE_REV).
+
+The long-term rule is simple: compatibility may exist at the extension and
+instruction layers; inference semantics remain DeepSeek-native.
 
 ## Verification
 
@@ -194,19 +321,14 @@ Tagged releases are rebuilt on native macOS arm64/x86_64, Linux arm64/x86_64,
 and Windows x86_64 runners. The release workflow produces SHA-256 manifests
 and GitHub/Sigstore build-provenance attestations before publishing.
 
-## Architecture and provenance
+## Docs
 
-Whale currently derives from the public Grok Build harness so it can begin with
-a mature tool/runtime substrate while replacing provider assumptions at the
-composition boundary. See:
-
-- [architecture](docs/ARCHITECTURE.md)
-- [security model](docs/SECURITY-MODEL.md)
-- [upstream provenance](UPSTREAM.md)
-- [third-party notices](THIRD-PARTY-NOTICES)
-
-The long-term rule is simple: compatibility may exist at the extension and
-instruction layers; inference semantics remain DeepSeek-native.
+- [Installation](docs/INSTALL.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security model](docs/SECURITY-MODEL.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
 
 ## Contributing
 
