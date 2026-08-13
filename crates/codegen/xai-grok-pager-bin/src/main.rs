@@ -1905,15 +1905,19 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     true
 }
 
-/// The upstream harness assumes first-party xAI telemetry and updates. Whale
-/// starts closed while those systems are replaced with project-owned,
-/// opt-in equivalents; inference remains independently available via DeepSeek.
+/// The upstream harness assumes first-party xAI telemetry, updates, and a
+/// hosted changelog feed. Whale starts closed while those systems are
+/// replaced with project-owned, opt-in equivalents; inference remains
+/// independently available via DeepSeek.
 fn enforce_whale_privacy_defaults() {
     unsafe {
         std::env::set_var("DISABLE_TELEMETRY", "1");
         std::env::set_var("DISABLE_ERROR_REPORTING", "1");
         std::env::set_var("GROK_TELEMETRY_ENABLED", "0");
         std::env::set_var("GROK_DISABLE_AUTOUPDATER", "1");
+        // The inherited welcome screen would otherwise GET
+        // https://x.ai/cli/changelogs on first launch.
+        std::env::set_var("GROK_CHANGELOG_OFFLINE", "1");
     }
 }
 

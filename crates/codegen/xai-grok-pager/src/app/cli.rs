@@ -51,7 +51,7 @@ pub enum Command {
     Memory(crate::memory_cmd::MemoryArgs),
     /// List available models and exit
     Models,
-    /// List, search, or restore sessions
+    /// List, search, or delete sessions
     Sessions(crate::sessions_cmd::SessionsArgs),
     /// Reserved for Whale-managed configuration
     #[command(hide = true)]

@@ -20,6 +20,9 @@ if grep -R -nE "(DEEPSEEK|OPENROUTER|OPENAI|ANTHROPIC|XAI)_API_KEY[[:space:]]*=[
   fail "a credential-like literal is present"
 fi
 
+grep -q 'GROK_CHANGELOG_OFFLINE' crates/codegen/xai-grok-pager-bin/src/main.rs \
+  || fail "startup does not force the inherited changelog feed offline"
+
 if grep -R -nE 'https://api\.x\.ai|https://api\.openai\.com|https://api\.anthropic\.com' \
   crates/whale README.md docs/ARCHITECTURE.md docs/SECURITY-MODEL.md; then
   fail "a forbidden inference origin appears in Whale-owned surfaces"
