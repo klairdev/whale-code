@@ -28,8 +28,8 @@ in its original crate changelogs and Git history.
   envelopes.
 - Added planner, explorer, builder, reviewer, test, security, and coordinator
   role topologies with worktree isolation support.
-- Added `WHALE.md` precedence, `AGENTS.md` support, and opt-in `CLAUDE.md`
-  compatibility.
+- Added `WHALE.md` precedence, `AGENTS.md` support, and `CLAUDE.md`
+  compatibility (enabled by default).
 
 ### Extensions and operations
 

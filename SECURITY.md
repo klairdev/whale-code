@@ -56,7 +56,7 @@ The detailed threat model is in [`docs/SECURITY-MODEL.md`](docs/SECURITY-MODEL.m
 
 ## Supported code
 
-Security fixes target the current `whale/main` branch and the latest signed
+Security fixes target the current `main` branch and the latest signed
 release. Older source snapshots may receive a patch when the issue is severe
 and the backport is low risk.
 

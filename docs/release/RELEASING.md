@@ -13,8 +13,9 @@ proof that a release passed.
 
 ## 2. Tag
 
-Create an annotated, signed `vMAJOR.MINOR.PATCH` tag pointing at the reviewed
-commit. The tag must exactly match the binary package version.
+Create an annotated `vMAJOR.MINOR.PATCH` tag (signed when a signing key is
+configured) pointing at the reviewed commit. The tag must exactly match the
+binary package version.
 
 ## 3. Native build matrix
 

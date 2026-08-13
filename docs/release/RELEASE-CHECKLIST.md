@@ -20,6 +20,8 @@ the release evidence. A checkbox without evidence is not a release gate.
 scripts/verify.sh release
 ```
 
+Manual release gates (not automated by `verify.sh`):
+
 - [ ] Dependency audit has no unaccepted critical/high advisory.
 - [ ] Secret scan is clean.
 - [ ] Security diff review is complete.

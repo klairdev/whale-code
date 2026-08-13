@@ -58,7 +58,7 @@ $ whale version --json
 
 ### 2. Help (excerpt)
 
-`whale --help` prints 199 lines at 100 columns.
+`whale --help` prints about 200 lines at 100 columns.
 
 ```console
 $ whale --help
@@ -184,7 +184,7 @@ Needs a running session
 
 ### 5. Completions (excerpt)
 
-`whale completions zsh` emits a 3780-line `compdef` script.
+`whale completions zsh` emits a roughly 3,800-line `compdef` script.
 
 ```console
 $ whale completions zsh
@@ -312,11 +312,12 @@ touches your real `~/.whale`), truncating long outputs with an explicit
 The cast was produced headlessly (the capture machine has no TTY, so
 `asciinema rec` cannot record here) with the repo's own PTY harness,
 `crates/codegen/xai-grok-pager-pty-harness`. A small one-shot capture driver
-(`src/bin/whale_demo_capture.rs` in that crate, built and used only for this
-capture) spawns the release binary in a real pseudo-terminal with an isolated
-`$HOME`, feeds the output through the harness's vt100 emulator, and writes a
-full plain-text transcript plus an asciinema v2 cast whose event timestamps
-are the real PTY chunk arrival times. The driver was run once per command for
+(built temporarily for this capture and removed afterwards; the committed tree
+ships only the recording and its replay script) spawns the release binary in a
+real pseudo-terminal with an isolated `$HOME`, feeds the output through the
+harness's vt100 emulator, and writes a full plain-text transcript plus an
+asciinema v2 cast whose event timestamps are the real PTY chunk arrival
+times. The driver was run once per command for
 the transcripts above, and once more with a POSIX session script that echoes
 the `$ ...` prompt lines and runs the sequence, producing `docs/demo.cast`.
 

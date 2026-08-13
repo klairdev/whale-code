@@ -229,7 +229,7 @@ Resume a session with `whale --resume [<session-id-or-title>]` or
 
 Inside a session, type `/` to discover context-aware commands. Important
 workflows include `/plan`, `/model`, `/thinking`, `/effort`,
-`/compact`, `/context`, `/permissions`, `/tasks`, `/skills`,
+`/compact`, `/context`, `/tasks`, `/skills`,
 `/plugins`, `/mcps`, `/run`, `/review`, `/audit`, and `/swarm`.
 
 See the bundled [user guide](crates/codegen/xai-grok-pager/docs/user-guide/README.md)
@@ -246,9 +246,7 @@ default_reasoning_effort = "high"
 [ui]
 theme = "abyss"
 screen_mode = "fullscreen"
-
-[permissions]
-default = "ask"
+permission_mode = "ask"
 
 [marketplace]
 require_sha = true
@@ -259,7 +257,7 @@ Instruction files are read in this precedence order:
 1. `WHALE.md`
 2. `WHALE.local.md`
 3. `AGENTS.md` (with `AGENT.md` / `Agents.md` variants)
-4. optional `CLAUDE.md` compatibility, gated off by default
+4. optional `CLAUDE.md` compatibility (enabled by default)
 
 Project state lives in `.whale/config.toml`, `.whale/skills/`,
 `.whale/agents/`, and `.whale/rules/`. User state lives in `~/.whale/`,
@@ -273,7 +271,7 @@ Environment variables:
 - `WHALE_HOME` — override the user state directory
 - `WHALE_SANDBOX` — startup sandbox profile
 - `WHALE_MAX_CONCURRENT_SUBAGENTS`, `WHALE_MAX_TOTAL_SUBAGENTS` —
-  orchestration caps
+  orchestration caps, set by the effort envelope (read-only)
 
 Credentials are stored in the operating-system vault only: macOS Keychain,
 Windows Credential Manager, or the Linux secret service (service name
