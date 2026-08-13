@@ -33,7 +33,9 @@ recording.
 
 The recording was made from release build `c682268` of the same source tree;
 the shipped v1.0.1 binary reports its own (possibly later) source commit in
-`whale version --json`.
+`whale version --json`. The `whale --help` excerpt below shows the shipped
+binary's wording — the recording predates a one-word `sessions` help fix; all
+other excerpts are verbatim from the capture.
 
 The `$ whale ...` prompt lines you see in the cast are scripted echoes from
 the session script that drives the recording (this is a scripted demo, not a
@@ -121,7 +123,7 @@ Commands:
   plugin       Manage plugins and marketplace sources
   review       Review code for correctness and maintainability
   run          Execute an engineering task autonomously
-  sessions     List, search, or restore sessions
+  sessions     List, search, or delete sessions
   swarm        Execute a task with a bounded parallel pod
   version      Print version information [aliases: v]
   worktree     Manage git worktrees
