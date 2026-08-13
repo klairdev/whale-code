@@ -45,7 +45,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: source-gate
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: true
       matrix:
@@ -87,7 +87,21 @@ jobs:
             libfontconfig1-dev libssl-dev
 
       - name: Install pinned build helper
+        if: runner.os != 'Windows'
         run: cargo install dotslash --locked --version 0.5.7
+
+      - name: Install pinned protoc for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'protoc-29.3-win64.zip'
+          Invoke-WebRequest -Uri 'https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-win64.zip' -OutFile $zip
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '57ea59e9f551ad8d71ffaa9b5cfbe0ca1f4e720972a1db7ec2d12ab44bff9383') {
+            throw "protoc zip SHA256 mismatch: expected 57ea59e9f551ad8d71ffaa9b5cfbe0ca1f4e720972a1db7ec2d12ab44bff9383, got $hash"
+          }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'protoc')
+          "PROTOC=$(Join-Path $env:RUNNER_TEMP 'protoc\bin\protoc.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build release binary
         run: cargo build -p xai-grok-pager-bin --release --locked
@@ -157,5 +171,6 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* \
               --verify-tag \
               --title "Whale Code $GITHUB_REF_NAME" \
-              --generate-notes
+              --generate-notes \
+              || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           fi
