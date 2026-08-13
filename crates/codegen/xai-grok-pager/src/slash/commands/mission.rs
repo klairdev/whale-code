@@ -58,11 +58,11 @@ impl MissionCommand {
                 }
                 return Err(format!("{} does not accept --fix", self.usage()));
             }
-            if task.is_empty() {
-                if let Ok(parsed) = token.parse::<EffortLevel>() {
-                    effort = parsed;
-                    continue;
-                }
+            if task.is_empty()
+                && let Ok(parsed) = token.parse::<EffortLevel>()
+            {
+                effort = parsed;
+                continue;
             }
             task.push(token);
         }
