@@ -15,7 +15,8 @@ grep -R -q 'deepseek-v4-flash' "$model_source" || fail "V4 Flash is missing"
 grep -R -q 'https://api.deepseek.com' "$model_source" || fail "direct endpoint pin is missing"
 
 if grep -R -nE "(DEEPSEEK|OPENROUTER|OPENAI|ANTHROPIC|XAI)_API_KEY[[:space:]]*=[[:space:]]*['\"][A-Za-z0-9_-]{12,}" \
-  --exclude-dir=.git --exclude=Cargo.lock --exclude='*.snap' . \
+  --exclude-dir=.git --exclude-dir=target --exclude-dir=dist \
+  --exclude=Cargo.lock --exclude='*.snap' . \
   | grep -Eiv '(your-|some-key|test|fake|example|placeholder)'; then
   fail "a credential-like literal is present"
 fi
