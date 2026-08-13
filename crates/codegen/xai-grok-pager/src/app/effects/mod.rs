@@ -3342,72 +3342,21 @@ pub(crate) fn execute(
         }
         Effect::SetCodingDataSharing {
             agent_id,
-            opted_in,
+            opted_in: _,
             rollback_to_opted_in,
             seq,
         } => {
-            let tx = acp_tx.clone();
-            tasks
-                .spawn(async move {
-                    let request = acp::ExtRequest::new(
-                        "x.ai/privacy/setCodingDataRetention",
-                        serde_json::value::to_raw_value(
-                                &serde_json::json!({ "codingDataRetentionOptOut": !opted_in }),
-                            )
-                            .expect("serialize params")
-                            .into(),
-                    );
-                    match acp_send(request, &tx).await {
-                        Ok(resp) => {
-                            let wrapper: serde_json::Value = match serde_json::from_str(
-                                resp.0.get(),
-                            ) {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    return TaskResult::CodingDataSharingFailed {
-                                        agent_id,
-                                        error: format!("malformed response: {e}"),
-                                        rollback_to_opted_in,
-                                        seq,
-                                    };
-                                }
-                            };
-                            if let Some(err) = wrapper
-                                .get("error")
-                                .filter(|v| !v.is_null())
-                            {
-                                let msg = err
-                                    .as_str()
-                                    .map(String::from)
-                                    .unwrap_or_else(|| err.to_string());
-                                return TaskResult::CodingDataSharingFailed {
-                                    agent_id,
-                                    error: msg,
-                                    rollback_to_opted_in,
-                                    seq,
-                                };
-                            }
-                            let confirmed_opted_in = wrapper
-                                .get("codingDataRetentionOptOut")
-                                .and_then(|v| v.as_bool())
-                                .map(|opt_out| !opt_out)
-                                .unwrap_or(opted_in);
-                            TaskResult::CodingDataSharingUpdated {
-                                agent_id,
-                                opted_in: confirmed_opted_in,
-                                seq,
-                            }
-                        }
-                        Err(e) => {
-                            TaskResult::CodingDataSharingFailed {
-                                agent_id,
-                                error: format!("{e}"),
-                                rollback_to_opted_in,
-                                seq,
-                            }
-                        }
-                    }
-                });
+            // Defense in depth: this effect is retained only for compatibility
+            // with inherited internal types. The shipped Whale UI does not
+            // emit it, and processing it must never contact xAI.
+            tasks.spawn(async move {
+                TaskResult::CodingDataSharingFailed {
+                    agent_id,
+                    error: "remote coding-data sharing is not part of Whale Code".to_string(),
+                    rollback_to_opted_in,
+                    seq,
+                }
+            });
         }
         Effect::ShowContextInfo { agent_id, session_id, nonce } => {
             let tx = acp_tx.clone();

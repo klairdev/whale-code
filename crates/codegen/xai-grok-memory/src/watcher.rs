@@ -1,6 +1,6 @@
 //! File watcher for detecting external memory edits.
 //!
-//! Watches `~/.grok/memory/` for `.md` file changes (create, modify, remove)
+//! Watches `~/.whale/memory/` for `.md` file changes (create, modify, remove)
 //! and accumulates the affected paths.  The search path checks [`is_dirty`]
 //! before each query and syncs the index for all dirty paths:
 //! - **created / modified** files are reindexed via `MemoryIndex::reindex_file`
@@ -131,6 +131,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "FSEvents may be unavailable in sandboxed macOS runners"
+    )]
     fn test_watcher_detects_md_file_creation() {
         let tmp = TempDir::new().unwrap();
         let Some(watcher) = MemoryFileWatcher::start(tmp.path()) else {
@@ -171,6 +175,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "FSEvents may be unavailable in sandboxed macOS runners"
+    )]
     fn test_take_dirty_resets_state() {
         let tmp = TempDir::new().unwrap();
         let Some(watcher) = MemoryFileWatcher::start(tmp.path()) else {

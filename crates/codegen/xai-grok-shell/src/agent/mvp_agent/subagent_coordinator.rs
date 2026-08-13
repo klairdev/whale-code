@@ -129,6 +129,9 @@ fn log_limit_notice(notice: coordinator::SubagentLimitNotice) {
         SubagentLimitDecision::RejectedAtConcurrentLimit { limit } => {
             (SubagentLimitDisposition::Failed, limit as u64)
         }
+        SubagentLimitDecision::RejectedAtTotalLimit { limit } => {
+            (SubagentLimitDisposition::Failed, limit as u64)
+        }
     };
     xai_grok_telemetry::session_ctx::log_event(SubagentLimitHit::session_concurrent(
         notice.parent_session_id,
@@ -163,6 +166,10 @@ impl MvpAgent {
             agent_ref: agent_ref.clone(),
         };
         let limit_sink: coordinator::SubagentLimitSink = std::sync::Arc::new(log_limit_notice);
+        let max_total_children_per_session = std::env::var("WHALE_MAX_TOTAL_SUBAGENTS")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value > 0);
         let config = coordinator::CoordinatorConfig {
             foreground_budget:
                 xai_grok_tools::implementations::grok_build::task::backend::env_duration_or(
@@ -173,11 +180,16 @@ impl MvpAgent {
                 max_concurrent: self.cfg.borrow().subagents_max_concurrent,
                 behavior: self.cfg.borrow().subagents_limit_behavior,
             },
+            max_total_children_per_session,
             limit_sink: Some(limit_sink),
             buffer_completions: true,
             buffered_completion_output_cap: None,
         };
-        tokio::task::spawn_local(coordinator::SubagentCoordinator::new(rx, runner, config).run());
+        let coordinator = coordinator::SubagentCoordinator::new(rx, runner, config)
+            .with_session_limit_provider(
+                crate::agent::orchestration_limits::whale_session_limit_provider(),
+            );
+        tokio::task::spawn_local(coordinator.run());
         let (trace_tx, mut trace_rx) = tokio::sync::mpsc::unbounded_channel::<
             crate::upload::turn::SyntheticTurnTraceRequest,
         >();

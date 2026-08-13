@@ -113,9 +113,8 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
     if let Some(v) = update.show_resolved_model {
         app.show_resolved_model = v;
     }
-    // Temporary client kill switch: ignore remote `sharing_enabled` until
-    // session share links are restored. Presence is still observed so a
-    // later re-enable can go back to `app.sharing_enabled = v`.
+    // Whale has no hosted session-sharing control plane. Ignore inherited
+    // remote `sharing_enabled` updates and keep every local view fail-closed.
     if update.sharing_enabled.is_some() {
         app.sharing_enabled = false;
         for agent in app.agents.values_mut() {
@@ -126,9 +125,11 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
     // resolution in event_loop — otherwise the proxy's explicit `false`
     // (sent for kill-switch semantics) clobbers a local test override
     // moments after launch.
-    if let Some(v) = update.privacy_notice_rollout {
-        app.privacy_notice_rollout =
-            xai_grok_config::env_bool("GROK_PRIVACY_NOTICE_ROLLOUT").unwrap_or(v);
+    // Whale intentionally ignores the inherited xAI privacy-banner rollout.
+    // Model traffic is governed by the selected DeepSeek route; Whale does not
+    // expose or call an xAI account-level data-sharing control plane.
+    if update.privacy_notice_rollout.is_some() {
+        app.privacy_notice_rollout = false;
     }
     if let Some(v) = update.privacy_banner_reshow_days {
         app.privacy_banner_reshow_days = Some(

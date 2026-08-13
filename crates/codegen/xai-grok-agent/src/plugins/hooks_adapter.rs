@@ -99,10 +99,12 @@ fn process_hooks_content(
         warnings.push(msg);
     }
 
-    // Native `GROK_PLUGIN_*` vars plus their vendor-compat aliases.
+    // Native `WHALE_PLUGIN_*` vars plus vendor-compat aliases.
     let plugin_env: HashMap<String, String> = HashMap::from([
+        ("WHALE_PLUGIN_ROOT".to_string(), plugin_root.to_string()),
         ("GROK_PLUGIN_ROOT".to_string(), plugin_root.to_string()),
         ("CLAUDE_PLUGIN_ROOT".to_string(), plugin_root.to_string()),
+        ("WHALE_PLUGIN_DATA".to_string(), plugin_data.to_string()),
         ("GROK_PLUGIN_DATA".to_string(), plugin_data.to_string()),
         ("CLAUDE_PLUGIN_DATA".to_string(), plugin_data.to_string()),
     ]);

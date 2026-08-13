@@ -2442,6 +2442,12 @@ impl AgentView {
         let commenting_label;
         let theme = Theme::current();
         let mut mode_flags_vec: Vec<PromptFlag> = Vec::new();
+        let pod_effort = crate::slash::commands::orchestration_effort::current_effort();
+        mode_flags_vec.push(PromptFlag {
+            text: crate::slash::commands::orchestration_effort::effort_badge(pod_effort),
+            color: Some(theme.accent_assistant),
+            bold: pod_effort == whale_orchestrator::EffortLevel::Leviathan,
+        });
         let approval_is_commenting = self
             .plan_approval_view
             .as_ref()

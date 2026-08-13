@@ -47,9 +47,46 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             ));
             return;
         }
+        if let Some(limit) = self.effective_max_total(&request.parent_session_id) {
+            let admitted = self
+                .admitted_per_session
+                .get(&request.parent_session_id)
+                .copied()
+                .unwrap_or_default();
+            if admitted >= limit {
+                self.notify_limit(
+                    &request,
+                    SubagentLimitDecision::RejectedAtTotalLimit { limit },
+                );
+                let result = SubagentResult {
+                    success: false,
+                    error: Some(format!(
+                        "Total subagent limit reached: this session has already accepted {limit} child runs. Do not retry; finish the mission with the evidence already collected."
+                    )),
+                    subagent_id: id.clone(),
+                    child_session_id: id,
+                    ..Default::default()
+                };
+                self.finish_never_started(
+                    *request,
+                    Some(result_tx),
+                    result,
+                    std::time::Instant::now(),
+                );
+                return;
+            }
+        }
         let running = self.session_running_count(&request.parent_session_id);
-        match self.admission.admit(&request, running) {
+        let max_concurrent = self.effective_max_concurrent(&request.parent_session_id);
+        match self
+            .admission
+            .admit_with_limit(&request, running, max_concurrent)
+        {
             AdmissionDecision::Start => {
+                *self
+                    .admitted_per_session
+                    .entry(request.parent_session_id.clone())
+                    .or_default() += 1;
                 self.start_child(*request, Some(result_tx), StartOrigin::Direct)
             }
             AdmissionDecision::Enqueue => {
@@ -66,9 +103,13 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
                 self.notify_limit(
                     &request,
                     SubagentLimitDecision::QueuedAtConcurrentLimit {
-                        limit: self.admission.max_concurrent(),
+                        limit: max_concurrent,
                     },
                 );
+                *self
+                    .admitted_per_session
+                    .entry(request.parent_session_id.clone())
+                    .or_default() += 1;
                 let deadline = request
                     .awaits_in_foreground()
                     .then(|| tokio::time::Instant::now() + self.config.foreground_budget);
@@ -164,7 +205,8 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             running: self.session_running_count(&request.parent_session_id),
             queue_depth: match decision {
                 SubagentLimitDecision::QueuedAtConcurrentLimit { .. } => queued + 1,
-                SubagentLimitDecision::RejectedAtConcurrentLimit { .. } => queued,
+                SubagentLimitDecision::RejectedAtConcurrentLimit { .. }
+                | SubagentLimitDecision::RejectedAtTotalLimit { .. } => queued,
             },
             origin: if request.from_scheduler_loop() {
                 LimitedSpawnOrigin::SchedulerLoop

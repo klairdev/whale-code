@@ -82,6 +82,9 @@ members = [
     "crates/common/xai-tool-runtime",
     "crates/common/xai-tool-types",
     "crates/common/xai-tracing",
+    "crates/whale/whale-deepseek",
+    "crates/whale/whale-credentials",
+    "crates/whale/whale-orchestrator",
     "prod/mc/cli-chat-proxy-types",
     "third_party/dagre_rust",
     "third_party/graphlib_rust",
@@ -165,6 +168,7 @@ humantime-serde = "1"
 ignore = "0.4"
 image = { version = "0.25.10", default-features = false }
 indexmap = { version = "2", features = ["serde"] }
+keyring = { version = "3.6.3", default-features = false }
 indicatif = "0.18"
 infer = "0.19.0"
 insta = "1"
@@ -215,6 +219,7 @@ reflink-copy = "0.1"
 regex = "1"
 reqwest = { version = "0.12", features = ["rustls-tls", "stream", "json", "multipart", "http2", "blocking", "socks"], default-features = false }
 reqwest-middleware = { version = "0.4.1", features = ["json", "multipart"] }
+rpassword = "7.4"
 resvg = { version = "0.47", default-features = false, features = ["text"] }
 rhai = { version = "1.25", features = ["serde"] }
 ring = "0.17"
@@ -336,6 +341,9 @@ xai-tool-runtime = { path = "crates/common/xai-tool-runtime" }
 xai-tool-types = { path = "crates/common/xai-tool-types" }
 xai-tracing = { path = "crates/common/xai-tracing" }
 xai-tty-utils = { path = "crates/codegen/xai-tty-utils" }
+whale-deepseek = { path = "crates/whale/whale-deepseek" }
+whale-credentials = { path = "crates/whale/whale-credentials" }
+whale-orchestrator = { path = "crates/whale/whale-orchestrator" }
 zbus = { version = "5" }
 zip = "3"
 zstd = "0.13"

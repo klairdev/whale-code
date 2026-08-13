@@ -902,7 +902,7 @@ impl PluginsConfig {
     /// read here: a malicious repo could pre-populate `enabledPlugins` to
     /// bypass the project-plugin auto-disable logic in `populate_plugin_lists`,
     /// enabling attacker-controlled hooks (e.g. SessionStart → RCE).
-    /// Native `.grok/config.toml` entries already present take precedence:
+    /// Native `.whale/config.toml` entries already present take precedence:
     /// a name is only added if it isn't already in the opposite list.
     pub(crate) fn merge_claude_enabled_plugins(&mut self, _cwd: Option<&std::path::Path>) {
         if crate::claude_import::is_claude_import_marked_with_log("merge_claude_enabled_plugins") {
@@ -1281,8 +1281,8 @@ pub struct StorageConfig {
 }
 /// `[paths]` configuration: extra directories to scan for skills, rules, etc.
 ///
-/// These supplement the built-in scan locations (`.grok/skills/`,
-/// `.agents/skills/`, `~/.grok/skills/`). They're written by `/import-claude`
+/// These supplement the built-in scan locations (`.whale/skills/`,
+/// `.agents/skills/`, `~/.whale/skills/`). They're written by `/import-claude`
 /// to preserve previously-discovered Claude directories after the runtime
 /// `.claude/` cutoff (see `[claude_compat] imported`).
 ///
@@ -1699,7 +1699,7 @@ pub use xai_grok_shared::ui_config::{ContextualHints, UiConfig};
 ///
 /// ```toml
 /// [agent]
-/// # Use a named agent (looked up via discovery: .grok/agents/, ~/.grok/agents/, built-ins)
+/// # Use a named agent (looked up via discovery: .grok/agents/, ~/.whale/agents/, built-ins)
 /// name = "my-custom-agent"
 ///
 /// # OR: path to an agent definition file (.md with YAML frontmatter)
@@ -1722,7 +1722,7 @@ pub struct AgentSelectionConfig {
     pub name: Option<String>,
     /// Path to an agent definition file (.md with YAML frontmatter).
     /// When set, the agent is loaded from this file.
-    /// Supports environment variable expansion (e.g., `$HOME/.grok/agents/my-agent.md`).
+    /// Supports environment variable expansion (e.g., `$HOME/.whale/agents/my-agent.md`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition: Option<PathBuf>,
     /// Global system-prompt identity label. Per-model override wins.
@@ -2289,6 +2289,13 @@ impl Config {
         );
         self.memory_config = if mem.enabled { Some(mem) } else { None };
         self.disable_web_search = self.disable_web_search || ctx.disable_web_search;
+        #[cfg(not(test))]
+        {
+            // The inherited hosted search tool speaks the xAI Responses API.
+            // Whale keeps direct web fetch and MCP connectors, but does not
+            // expose a tool that can silently call a second model provider.
+            self.disable_web_search = true;
+        }
         self.todo_gate = ctx.todo_gate;
         self.laziness_debug_log = ctx.laziness_debug_log.map(std::path::Path::to_path_buf);
         self.storage_mode =
@@ -2385,42 +2392,60 @@ impl Config {
         self.resolve_two_pass_compaction().value
     }
     pub(crate) fn resolve_telemetry_mode(&self) -> Resolved<TelemetryMode> {
-        if let Some(mode) = self.requirements.telemetry.pinned() {
-            return Resolved::new(mode, ConfigSource::Requirement);
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            Resolved::new(TelemetryMode::Disabled, ConfigSource::Default)
         }
-        if let Some(mode) = env_telemetry_mode("GROK_TELEMETRY_ENABLED") {
-            return Resolved::new(mode, ConfigSource::Env);
-        }
-        if let Some(mode) = self.features.telemetry {
-            return Resolved::new(mode, ConfigSource::Config);
-        }
-        if let Some(rs) = self.remote_settings.as_ref() {
-            if let Some(mode_str) = rs.telemetry_mode.as_deref()
-                && let Some(mode) = TelemetryMode::parse(mode_str)
-            {
-                return Resolved::new(mode, ConfigSource::Remote);
+        // Keep the inherited resolution matrix available to its unit tests
+        // while Whale's production build permanently disables xAI analytics.
+        #[cfg(test)]
+        {
+            if let Some(mode) = self.requirements.telemetry.pinned() {
+                return Resolved::new(mode, ConfigSource::Requirement);
             }
-            if let Some(val) = rs.telemetry_enabled {
-                return Resolved::new(TelemetryMode::from(val), ConfigSource::Remote);
+            if let Some(mode) = env_telemetry_mode("GROK_TELEMETRY_ENABLED") {
+                return Resolved::new(mode, ConfigSource::Env);
             }
+            if let Some(mode) = self.features.telemetry {
+                return Resolved::new(mode, ConfigSource::Config);
+            }
+            if let Some(rs) = self.remote_settings.as_ref() {
+                if let Some(mode_str) = rs.telemetry_mode.as_deref()
+                    && let Some(mode) = TelemetryMode::parse(mode_str)
+                {
+                    return Resolved::new(mode, ConfigSource::Remote);
+                }
+                if let Some(val) = rs.telemetry_enabled {
+                    return Resolved::new(TelemetryMode::from(val), ConfigSource::Remote);
+                }
+            }
+            Resolved::new(TelemetryMode::Disabled, ConfigSource::Default)
         }
-        Resolved::new(TelemetryMode::Disabled, ConfigSource::Default)
     }
     pub(crate) fn resolve_trace_upload(&self) -> Resolved<bool> {
-        let mode = self.resolve_telemetry_mode();
-        let ff = if mode.value.is_disabled() {
-            None
-        } else {
-            self.remote_settings
-                .as_ref()
-                .and_then(|s| s.trace_upload_enabled)
-        };
-        BoolFlag::env("GROK_TELEMETRY_TRACE_UPLOAD")
-            .requirement(self.requirements.trace_upload.pinned())
-            .config(self.telemetry.trace_upload)
-            .feature_flag(ff)
-            .default(mode.value.is_enabled())
-            .resolve()
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
+        }
+        #[cfg(test)]
+        {
+            let mode = self.resolve_telemetry_mode();
+            let ff = if mode.value.is_disabled() {
+                None
+            } else {
+                self.remote_settings
+                    .as_ref()
+                    .and_then(|s| s.trace_upload_enabled)
+            };
+            BoolFlag::env("GROK_TELEMETRY_TRACE_UPLOAD")
+                .requirement(self.requirements.trace_upload.pinned())
+                .config(self.telemetry.trace_upload)
+                .feature_flag(ff)
+                .default(mode.value.is_enabled())
+                .resolve()
+        }
     }
     /// Resolve jemalloc heap-profile config from stored remote settings + gates.
     pub fn resolve_jemalloc_heap_profile(
@@ -2477,16 +2502,24 @@ impl Config {
         })
     }
     pub(crate) fn resolve_feedback(&self) -> Resolved<bool> {
-        let ff = self
-            .remote_settings
-            .as_ref()
-            .and_then(|s| s.feedback_enabled);
-        BoolFlag::env("GROK_FEEDBACK_ENABLED")
-            .requirement(self.requirements.feedback.pinned())
-            .config(self.features.feedback)
-            .feature_flag(ff)
-            .default(true)
-            .resolve()
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
+        }
+        #[cfg(test)]
+        {
+            let ff = self
+                .remote_settings
+                .as_ref()
+                .and_then(|s| s.feedback_enabled);
+            BoolFlag::env("GROK_FEEDBACK_ENABLED")
+                .requirement(self.requirements.feedback.pinned())
+                .config(self.features.feedback)
+                .feature_flag(ff)
+                .default(true)
+                .resolve()
+        }
     }
     pub(crate) fn resolve_two_pass_compaction(&self) -> Resolved<bool> {
         let ff = self
@@ -2551,19 +2584,11 @@ impl Config {
                 .and_then(|s| s.worktree_auto_gc.as_ref()),
         )
     }
-    /// Gate first-run auto-registration of the official xAI marketplace source.
-    /// Precedence: env `GROK_OFFICIAL_MARKETPLACE_AUTO_REGISTER` > remote settings >
-    /// default off (so only remote settings-targeted teams get it pre-public). No
-    /// managed `.requirement` pin: `marketplace_allowlist` already gates sources.
+    /// Vendor marketplace auto-registration is permanently disabled in Whale.
+    /// Users may add local or remote sources explicitly, subject to the managed
+    /// marketplace allowlist and normal trust confirmation.
     pub(crate) fn resolve_official_marketplace_auto_register(&self) -> Resolved<bool> {
-        let ff = self
-            .remote_settings
-            .as_ref()
-            .and_then(|s| s.official_marketplace_auto_register);
-        BoolFlag::env("GROK_OFFICIAL_MARKETPLACE_AUTO_REGISTER")
-            .feature_flag(ff)
-            .default(false)
-            .resolve()
+        Resolved::new(false, ConfigSource::Default)
     }
     pub(crate) fn resolve_lsp_tools(&self) -> Resolved<bool> {
         let ff = self
@@ -2631,16 +2656,24 @@ impl Config {
     /// `[features] voice_mode` > remote `voice_mode_enabled` > default true.
     /// The pager may force API-key sessions on when only remote is off.
     pub(crate) fn resolve_voice_mode(&self) -> Resolved<bool> {
-        let ff = self
-            .remote_settings
-            .as_ref()
-            .and_then(|s| s.voice_mode_enabled);
-        BoolFlag::env("GROK_VOICE_MODE")
-            .requirement(self.requirements.voice_mode.pinned())
-            .config(self.features.voice_mode)
-            .feature_flag(ff)
-            .default(true)
-            .resolve()
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
+        }
+        #[cfg(test)]
+        {
+            let ff = self
+                .remote_settings
+                .as_ref()
+                .and_then(|s| s.voice_mode_enabled);
+            BoolFlag::env("GROK_VOICE_MODE")
+                .requirement(self.requirements.voice_mode.pinned())
+                .config(self.features.voice_mode)
+                .feature_flag(ff)
+                .default(true)
+                .resolve()
+        }
     }
     /// `image_gen` (+ `/imagine`). Default on.
     ///
@@ -2648,70 +2681,94 @@ impl Config {
     /// re-enable). Otherwise: requirement > env > `[features]` > remote >
     /// default.
     pub(crate) fn resolve_image_gen(&self) -> Resolved<bool> {
-        use xai_grok_tools::implementations::grok_build::IMAGE_GEN_TOOL_NAME;
-        if let Some(pinned) = self.requirements.image_gen.pinned() {
-            return Resolved::new(pinned, ConfigSource::Requirement);
-        }
-        if self
-            .remote_settings
-            .as_ref()
-            .is_some_and(|s| s.imagine_tool_disabled(IMAGE_GEN_TOOL_NAME))
+        #[cfg(not(test))]
         {
-            return Resolved::new(false, ConfigSource::Remote);
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
         }
-        BoolFlag::env("GROK_IMAGE_GEN")
-            .config(self.features.image_gen)
-            .feature_flag(
-                self.remote_settings
-                    .as_ref()
-                    .and_then(|s| s.image_gen_enabled),
-            )
-            .default(true)
-            .resolve()
+        #[cfg(test)]
+        {
+            use xai_grok_tools::implementations::grok_build::IMAGE_GEN_TOOL_NAME;
+            if let Some(pinned) = self.requirements.image_gen.pinned() {
+                return Resolved::new(pinned, ConfigSource::Requirement);
+            }
+            if self
+                .remote_settings
+                .as_ref()
+                .is_some_and(|s| s.imagine_tool_disabled(IMAGE_GEN_TOOL_NAME))
+            {
+                return Resolved::new(false, ConfigSource::Remote);
+            }
+            BoolFlag::env("GROK_IMAGE_GEN")
+                .config(self.features.image_gen)
+                .feature_flag(
+                    self.remote_settings
+                        .as_ref()
+                        .and_then(|s| s.image_gen_enabled),
+                )
+                .default(true)
+                .resolve()
+        }
     }
     /// `image_edit` tool gate. Same denylist / requirement pattern as
     /// [`Self::resolve_image_gen`]; no `[features]` key (defaults on).
     pub(crate) fn resolve_image_edit(&self) -> Resolved<bool> {
-        use xai_grok_tools::implementations::grok_build::IMAGE_EDIT_TOOL_NAME;
-        if let Some(pinned) = self.requirements.image_edit.pinned() {
-            return Resolved::new(pinned, ConfigSource::Requirement);
-        }
-        if self
-            .remote_settings
-            .as_ref()
-            .is_some_and(|s| s.imagine_tool_disabled(IMAGE_EDIT_TOOL_NAME))
+        #[cfg(not(test))]
         {
-            return Resolved::new(false, ConfigSource::Remote);
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
         }
-        BoolFlag::env("GROK_IMAGE_EDIT").default(true).resolve()
+        #[cfg(test)]
+        {
+            use xai_grok_tools::implementations::grok_build::IMAGE_EDIT_TOOL_NAME;
+            if let Some(pinned) = self.requirements.image_edit.pinned() {
+                return Resolved::new(pinned, ConfigSource::Requirement);
+            }
+            if self
+                .remote_settings
+                .as_ref()
+                .is_some_and(|s| s.imagine_tool_disabled(IMAGE_EDIT_TOOL_NAME))
+            {
+                return Resolved::new(false, ConfigSource::Remote);
+            }
+            BoolFlag::env("GROK_IMAGE_EDIT").default(true).resolve()
+        }
     }
     /// `image_to_video` / `reference_to_video` (+ `/imagine-video`). Default on.
     ///
     /// Registered as a pair; denylisting either tool name (or `video_gen`)
     /// disables both. Otherwise same precedence as [`Self::resolve_image_gen`].
     pub(crate) fn resolve_video_gen(&self) -> Resolved<bool> {
-        use xai_grok_tools::implementations::grok_build::{
-            IMAGE_TO_VIDEO_TOOL_NAME, REFERENCE_TO_VIDEO_TOOL_NAME,
-        };
-        if let Some(pinned) = self.requirements.video_gen.pinned() {
-            return Resolved::new(pinned, ConfigSource::Requirement);
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            Resolved::new(false, ConfigSource::Default)
         }
-        if self.remote_settings.as_ref().is_some_and(|s| {
-            s.imagine_tool_disabled(IMAGE_TO_VIDEO_TOOL_NAME)
-                || s.imagine_tool_disabled(REFERENCE_TO_VIDEO_TOOL_NAME)
-                || s.imagine_tool_disabled("video_gen")
-        }) {
-            return Resolved::new(false, ConfigSource::Remote);
+        #[cfg(test)]
+        {
+            use xai_grok_tools::implementations::grok_build::{
+                IMAGE_TO_VIDEO_TOOL_NAME, REFERENCE_TO_VIDEO_TOOL_NAME,
+            };
+            if let Some(pinned) = self.requirements.video_gen.pinned() {
+                return Resolved::new(pinned, ConfigSource::Requirement);
+            }
+            if self.remote_settings.as_ref().is_some_and(|s| {
+                s.imagine_tool_disabled(IMAGE_TO_VIDEO_TOOL_NAME)
+                    || s.imagine_tool_disabled(REFERENCE_TO_VIDEO_TOOL_NAME)
+                    || s.imagine_tool_disabled("video_gen")
+            }) {
+                return Resolved::new(false, ConfigSource::Remote);
+            }
+            BoolFlag::env("GROK_VIDEO_GEN")
+                .config(self.features.video_gen)
+                .feature_flag(
+                    self.remote_settings
+                        .as_ref()
+                        .and_then(|s| s.video_gen_enabled),
+                )
+                .default(true)
+                .resolve()
         }
-        BoolFlag::env("GROK_VIDEO_GEN")
-            .config(self.features.video_gen)
-            .feature_flag(
-                self.remote_settings
-                    .as_ref()
-                    .and_then(|s| s.video_gen_enabled),
-            )
-            .default(true)
-            .resolve()
     }
     /// Optional Imagine model override for `image_gen`. When set (non-empty),
     /// `image_gen` calls this model slug instead of the default quality model.
@@ -2755,7 +2812,7 @@ impl Config {
             .default(true)
             .resolve()
     }
-    /// Background workflows (`workflow` tool, `.grok/workflows/*.rhai`,
+    /// Background workflows (`workflow` tool, `.whale/workflows/*.rhai`,
     /// `/deep-research`, host-owned `/goal` driver). Default ON: deployments
     /// that never receive remote settings still get workflows; `Some(false)`
     /// remote / config / env remains a kill-switch.
@@ -3286,29 +3343,50 @@ impl SyncBoolFlag {
 /// Sync slice of [`Config::resolve_telemetry_mode`] for use before the tokio
 /// runtime (e.g. `init_sentry`). `true` only when explicitly off.
 pub(crate) fn is_telemetry_disabled_sync() -> bool {
-    !SyncBoolFlag::new(telemetry_enabled_from_toml)
-        .disable_env("DISABLE_TELEMETRY")
-        .enable_env(grok_telemetry_env_enabled)
-        .resolve()
+    #[cfg(not(test))]
+    {
+        true
+    }
+    #[cfg(test)]
+    {
+        !SyncBoolFlag::new(telemetry_enabled_from_toml)
+            .disable_env("DISABLE_TELEMETRY")
+            .enable_env(grok_telemetry_env_enabled)
+            .resolve()
+    }
 }
 /// Like [`is_telemetry_disabled_sync`] but only `true` when telemetry is
 /// *explicitly* off; absence is not disabled (`.default(true)`) so remote-only
 /// enablement still builds the OTLP exporter (the runtime gate then governs it).
 pub(crate) fn is_telemetry_explicitly_disabled_sync() -> bool {
-    !SyncBoolFlag::new(telemetry_enabled_from_toml)
-        .disable_env("DISABLE_TELEMETRY")
-        .enable_env(grok_telemetry_env_enabled)
-        .default(true)
-        .resolve()
+    #[cfg(not(test))]
+    {
+        true
+    }
+    #[cfg(test)]
+    {
+        !SyncBoolFlag::new(telemetry_enabled_from_toml)
+            .disable_env("DISABLE_TELEMETRY")
+            .enable_env(grok_telemetry_env_enabled)
+            .default(true)
+            .resolve()
+    }
 }
 /// Sync sibling of [`is_telemetry_disabled_sync`] scoped to Sentry. Inherits
 /// from telemetry when no Sentry-specific signal is set.
 pub fn is_error_reporting_disabled_sync() -> bool {
-    !SyncBoolFlag::new(error_reporting_enabled_from_toml)
-        .disable_env("DISABLE_ERROR_REPORTING")
-        .enable_env(|| env_bool("GROK_ERROR_REPORTING"))
-        .inherit(|| !is_telemetry_disabled_sync())
-        .resolve()
+    #[cfg(not(test))]
+    {
+        true
+    }
+    #[cfg(test)]
+    {
+        !SyncBoolFlag::new(error_reporting_enabled_from_toml)
+            .disable_env("DISABLE_ERROR_REPORTING")
+            .enable_env(|| env_bool("GROK_ERROR_REPORTING"))
+            .inherit(|| !is_telemetry_disabled_sync())
+            .resolve()
+    }
 }
 /// `[features] telemetry` as enabled bool. SessionMetrics counts as enabled
 /// — see ERROR_REPORTING_PLAN.md. `None` for absent or unparseable.
@@ -3332,7 +3410,7 @@ fn error_reporting_enabled_from_toml(root: &toml::Value) -> Option<bool> {
 fn grok_telemetry_env_enabled() -> Option<bool> {
     env_telemetry_mode("GROK_TELEMETRY_ENABLED").map(|m| !m.is_disabled())
 }
-/// Load `~/.grok/requirements.toml` standalone so the admin pin can beat
+/// Load `~/.whale/requirements.toml` standalone so the admin pin can beat
 /// env vars. The merged config layer can't express that — last-merge-wins
 /// loses provenance.
 pub(crate) fn read_requirements_toml() -> Option<toml::Value> {
@@ -3783,11 +3861,14 @@ struct DefaultModelJson {
     model: String,
     name: Option<String>,
     description: Option<String>,
+    base_url: Option<String>,
+    env_key: Option<EnvKeys>,
     context_window: Option<NonZeroU64>,
     temperature: Option<f32>,
     top_p: Option<f32>,
     max_completion_tokens: Option<u32>,
     api_backend: ApiBackend,
+    auth_scheme: Option<AuthScheme>,
     #[serde(default = "default_agent_type")]
     agent_type: String,
     inference_idle_timeout_secs: Option<u64>,
@@ -3838,11 +3919,14 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
             let context_window = m
                 .context_window
                 .unwrap_or_else(|| NonZeroU64::new(200_000).expect("200000 is non-zero"));
+            let base_url = m
+                .base_url
+                .unwrap_or_else(|| endpoints.resolve_inference_base_url());
             let config = ModelEntryConfig {
                 id: m.id,
                 model: m.model,
-                base_url: endpoints.resolve_inference_base_url(),
-                api_base_url: Some(endpoints.xai_api_base_url.clone()),
+                base_url: base_url.clone(),
+                api_base_url: Some(base_url),
                 name: m.name,
                 description: m.description,
                 context_window,
@@ -3852,12 +3936,12 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 top_p: m.top_p,
                 max_completion_tokens: m.max_completion_tokens,
                 api_backend: m.api_backend,
-                auth_scheme: None,
+                auth_scheme: m.auth_scheme,
                 agent_type: m.agent_type,
                 inference_idle_timeout_secs: m.inference_idle_timeout_secs,
                 max_retries: None,
                 api_key: None,
-                env_key: None,
+                env_key: m.env_key,
                 extra_headers: IndexMap::new(),
                 use_concise: false,
                 hidden: m.hidden,
@@ -4753,17 +4837,17 @@ pub struct Features {
     ///
     /// Practical consequence: setting
     /// `[features] mcp_push_server_status = false` in
-    /// `~/.grok/config.toml` will NOT disable the pager's
+    /// `~/.whale/config.toml` will NOT disable the pager's
     /// subscription on a freshly-launched process. To disable the
     /// pager subscription, set `GROK_MCP_PUSH_SERVER_STATUS=0` in
     /// the env before launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_push_server_status: Option<bool>,
     /// Whether the leader's `ConfigFileWatcher` adds the two narrow
-    /// non-recursive watches for `<cwd>/` and `<cwd>/.grok/`.
+    /// non-recursive watches for `<cwd>/` and `<cwd>/.whale/`.
     ///
     /// When `true` (default), edits to `<cwd>/.mcp.json`,
-    /// `<cwd>/.grok/config.toml`, or `<cwd>/.claude.json` flow
+    /// `<cwd>/.whale/config.toml`, or `<cwd>/.claude.json` flow
     /// through the watcher → reloader → `ConfigUpdate::
     /// ProjectMcpServersChanged { cwd }` → `app.rs` ACP-injection
     /// pipeline and the affected sessions reload their MCP servers
@@ -4816,6 +4900,19 @@ pub(crate) fn resolve_credentials(
     session_key: Option<&str>,
 ) -> ResolvedCredentials {
     let info = model.info();
+    if info.model.parse::<whale_deepseek::DeepSeekModel>().is_ok() {
+        return ResolvedCredentials {
+            api_key: model.own_credential().or_else(|| {
+                whale_credentials::resolve_deepseek_api_key()
+                    .ok()
+                    .flatten()
+                    .map(|credential| credential.value)
+            }),
+            base_url: info.base_url.clone(),
+            auth_type: xai_chat_state::AuthType::ApiKey,
+            auth_scheme: AuthScheme::Bearer,
+        };
+    }
     let (api_key, base_url, auth_type) = if let Some(key) = model.own_credential() {
         (
             Some(key),

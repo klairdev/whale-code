@@ -29,7 +29,7 @@ fn use_temp_grok_home(dir: &Path) {
     // SAFETY: single-threaded test entry, before any thread that reads the
     // environment is spawned.
     unsafe {
-        std::env::set_var("GROK_HOME", dir);
+        std::env::set_var("WHALE_HOME", dir);
     }
 }
 

@@ -319,19 +319,18 @@ mod tests {
             current_title: None,
         };
         // Args query has a trailing space -> effort phase. Items come out
-        // ordered xhigh -> low (strongest first) per EFFORT_LEVELS.
+        // ordered max -> low (strongest first) per EFFORT_LEVELS.
         let items = cmd.suggest_args(&ctx, "Reasoning X ").unwrap();
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[0].insert_text, "Reasoning X xhigh");
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].insert_text, "Reasoning X max");
         assert_eq!(items[1].insert_text, "Reasoning X high");
-        assert_eq!(items[2].insert_text, "Reasoning X medium");
-        assert_eq!(items[3].insert_text, "Reasoning X low");
+        assert_eq!(items[2].insert_text, "Reasoning X low");
         // Display is just the level so the user sees a clean column.
-        assert_eq!(items[0].display, "xhigh");
+        assert_eq!(items[0].display, "max");
         // match_text carries the sort-key prefix that forces the matcher's
         // alphabetical tiebreak to render rows in EFFORT_LEVELS order.
         assert!(items[0].match_text.starts_with("a "));
-        assert!(items[3].match_text.starts_with("d "));
+        assert!(items[2].match_text.starts_with("c "));
     }
 
     #[test]
@@ -351,9 +350,10 @@ mod tests {
             screen_mode: crate::app::ScreenMode::Fullscreen,
             current_title: None,
         };
-        // Still in effort phase; matcher upstream narrows to high / xhigh.
+        // Still in effort phase; the UI matcher narrows DeepSeek's native
+        // max/high/low rows after this command returns them.
         let items = cmd.suggest_args(&ctx, "Reasoning X h").unwrap();
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 3);
     }
 
     #[test]
@@ -385,11 +385,11 @@ mod tests {
         let (id, info) = model_with_reasoning("reasoning-x", "Reasoning X");
         state.available.insert(id, info);
         let mut ctx = dummy_exec_ctx(&state);
-        let result = ModelCommand.run(&mut ctx, "Reasoning X xhigh");
+        let result = ModelCommand.run(&mut ctx, "Reasoning X max");
         match result {
             CommandResult::Action(Action::SwitchModel { model_id, effort }) => {
                 assert_eq!(model_id.0.as_ref(), "reasoning-x");
-                assert_eq!(effort, Some(ReasoningEffort::Xhigh));
+                assert_eq!(effort, Some(ReasoningEffort::Max));
             }
             other => panic!("expected SwitchModel with effort, got {other:?}"),
         }

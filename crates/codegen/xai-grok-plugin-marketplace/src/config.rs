@@ -1,4 +1,4 @@
-//! Parse marketplace sources from `~/.grok/config.toml`.
+//! Parse marketplace sources from `~/.whale/config.toml`.
 //!
 //! Expected format:
 //! ```toml
@@ -31,21 +31,29 @@ struct RawSource {
 
 /// Whether remote plugin installs/updates must pin a full commit sha.
 ///
-/// `[marketplace] require_sha = true` in config.toml, or
-/// `GROK_MARKETPLACE_REQUIRE_SHA=1`. Tighten-only: either source can enable,
-/// neither can override the other off. Defaults off so existing unpinned
-/// catalogs keep installing.
+/// `[marketplace] require_sha = true|false` in config.toml, or
+/// `WHALE_MARKETPLACE_REQUIRE_SHA=1|0`. The environment wins, then config.
+/// Defaults on: executable code fetched from a mutable branch or tag is not a
+/// safe supply-chain default. Operators may explicitly relax the policy for a
+/// private development marketplace.
 pub fn load_require_sha(config: &toml::Value) -> bool {
-    env_require_sha()
-        || config
-            .get("marketplace")
-            .and_then(|m| m.get("require_sha"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+    env_require_sha_override()
+        .or_else(|| {
+            config
+                .get("marketplace")
+                .and_then(|m| m.get("require_sha"))
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(true)
 }
 
 pub fn env_require_sha() -> bool {
-    xai_grok_config::env_bool("GROK_MARKETPLACE_REQUIRE_SHA").unwrap_or(false)
+    env_require_sha_override().unwrap_or(true)
+}
+
+fn env_require_sha_override() -> Option<bool> {
+    xai_grok_config::env_bool("WHALE_MARKETPLACE_REQUIRE_SHA")
+        .or_else(|| xai_grok_config::env_bool("GROK_MARKETPLACE_REQUIRE_SHA"))
 }
 
 /// Reads `[marketplace].sources` array. Returns empty vec if not configured.
@@ -182,7 +190,7 @@ fn extract_marketplace_entries(
     }
 }
 /// Loads additional marketplace sources from `settings.json` (`extraKnownMarketplaces`)
-/// and `known_marketplaces.json` files under `~/.grok/` and `~/.claude/`.
+/// and `known_marketplaces.json` files under `~/.whale/` and `~/.claude/`.
 pub fn load_extra_sources_from_settings(existing: &[MarketplaceSource]) -> Vec<MarketplaceSource> {
     let roots: Vec<PathBuf> = [
         xai_grok_config::user_grok_home(),
@@ -195,7 +203,7 @@ pub fn load_extra_sources_from_settings(existing: &[MarketplaceSource]) -> Vec<M
 }
 
 /// Like [`load_extra_sources_from_settings`] but reads from explicit `roots`
-/// instead of `~/.grok`/`~/.claude`. Each root is checked for
+/// instead of `~/.whale`/`~/.claude`. Each root is checked for
 /// `settings.local.json`, `settings.json` (`extraKnownMarketplaces` key), and
 /// `plugins/known_marketplaces.json`. Lets callers (e.g. first-run auto-register
 /// tests) stay isolated from the developer's real home dir.
@@ -329,8 +337,7 @@ mod tests {
         assert!(load_sources(&config).is_empty());
     }
 
-    /// Drives the shipped composition: config alone, env alone, and the
-    /// tighten-only rule (falsy env cannot relax config-set true).
+    /// Drives the shipped secure default and explicit override precedence.
     #[test]
     fn require_sha_policy_composition() {
         // Process-global env: serialize against any other env-touching test.
@@ -339,21 +346,31 @@ mod tests {
 
         let empty: toml::Value = toml::from_str("").unwrap();
         let enabled: toml::Value = toml::from_str("[marketplace]\nrequire_sha = true\n").unwrap();
+        let relaxed: toml::Value = toml::from_str("[marketplace]\nrequire_sha = false\n").unwrap();
 
         // SAFETY: single-threaded within the lock; restored before release.
+        unsafe { std::env::remove_var("WHALE_MARKETPLACE_REQUIRE_SHA") };
         unsafe { std::env::remove_var("GROK_MARKETPLACE_REQUIRE_SHA") };
-        assert!(!load_require_sha(&empty), "absent everywhere → off");
-        assert!(load_require_sha(&enabled), "config alone can enable");
-
-        unsafe { std::env::set_var("GROK_MARKETPLACE_REQUIRE_SHA", "1") };
-        assert!(load_require_sha(&empty), "env alone can enable");
-
-        unsafe { std::env::set_var("GROK_MARKETPLACE_REQUIRE_SHA", "0") };
+        assert!(
+            load_require_sha(&empty),
+            "absent everywhere → secure default"
+        );
         assert!(
             load_require_sha(&enabled),
-            "a falsy env must not relax config-set policy (tighten-only)"
+            "config can keep the policy enabled"
+        );
+        assert!(!load_require_sha(&relaxed), "config can explicitly relax");
+
+        unsafe { std::env::set_var("WHALE_MARKETPLACE_REQUIRE_SHA", "1") };
+        assert!(load_require_sha(&relaxed), "native env overrides config");
+
+        unsafe { std::env::set_var("WHALE_MARKETPLACE_REQUIRE_SHA", "0") };
+        assert!(
+            !load_require_sha(&enabled),
+            "an explicit native env override can relax for development"
         );
 
+        unsafe { std::env::remove_var("WHALE_MARKETPLACE_REQUIRE_SHA") };
         unsafe { std::env::remove_var("GROK_MARKETPLACE_REQUIRE_SHA") };
     }
 

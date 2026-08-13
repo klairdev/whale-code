@@ -1,40 +1,78 @@
 {
-  "default": "grok-4.5",
-  "web_search": "grok-4.5",
-  "image_description": "grok-4.5",
-  "session_summary": "grok-4.5",
+  "default": "deepseek-v4-pro",
+  "web_search": "deepseek-v4-flash",
+  "image_description": "deepseek-v4-pro",
+  "session_summary": "deepseek-v4-flash",
   "models": [
     {
-      "id": "grok-4.5",
-      "model": "grok-4.5",
-      "name": "Grok 4.5",
-      "description": "SpaceXAI's new frontier model",
-      "context_window": 500000,
-      "api_backend": "responses",
+      "id": "deepseek-v4-pro",
+      "model": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "description": "Maximum-quality DeepSeek coding and reasoning",
+      "base_url": "https://api.deepseek.com",
+      "env_key": "DEEPSEEK_API_KEY",
+      "context_window": 1000000,
+      "max_completion_tokens": 384000,
+      "api_backend": "chat_completions",
+      "auth_scheme": "bearer",
       "supports_backend_search": false,
-      "system_prompt_label": "Grok 4.5",
+      "system_prompt_label": "DeepSeek V4 Pro",
       "show_model_fingerprint": true,
       "supports_reasoning_effort": true,
       "reasoning_effort": "high",
       "auto_compact_threshold_percent": 80,
-      "compaction_at_tokens": true,
-      "compactions_remaining": 1,
       "reasoning_efforts": [
         {
+          "value": "low",
+          "label": "Shallow",
+          "description": "Lower-latency native reasoning for routine work"
+        },
+        {
           "value": "high",
-          "label": "High Effort",
-          "description": "Highest implementation quality with extensive reasoning",
+          "label": "Deep",
+          "description": "High native reasoning for everyday coding",
           "default": true
         },
         {
-          "value": "medium",
-          "label": "Medium Effort",
-          "description": "Balanced effort with standard implementation and testing"
-        },
+          "value": "max",
+          "label": "Abyssal",
+          "description": "Maximum native reasoning for difficult work"
+        }
+      ]
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "model": "deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash",
+      "description": "Fast, economical DeepSeek coding for focused work",
+      "base_url": "https://api.deepseek.com",
+      "env_key": "DEEPSEEK_API_KEY",
+      "context_window": 1000000,
+      "max_completion_tokens": 384000,
+      "api_backend": "chat_completions",
+      "auth_scheme": "bearer",
+      "supports_backend_search": false,
+      "system_prompt_label": "DeepSeek V4 Flash",
+      "show_model_fingerprint": true,
+      "supports_reasoning_effort": true,
+      "reasoning_effort": "high",
+      "auto_compact_threshold_percent": 80,
+      "reasoning_efforts": [
         {
           "value": "low",
-          "label": "Low Effort",
-          "description": "Quick, fast implementations"
+          "label": "Breach",
+          "description": "Fast native reasoning for small, obvious work"
+        },
+        {
+          "value": "high",
+          "label": "Swift",
+          "description": "Fast native reasoning for focused tasks",
+          "default": true
+        },
+        {
+          "value": "max",
+          "label": "Deep",
+          "description": "Maximum native reasoning on the faster model"
         }
       ]
     }

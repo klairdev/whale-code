@@ -30,6 +30,9 @@ use std::env;
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use tokio_util::sync::CancellationToken;
+use whale_orchestrator::{
+    EffortLevel, LaunchSpec, MissionKind, render_session_policy, session_envelope,
+};
 use xai_grok_pager::app::{
     AgentCmd, Command, HeadlessArgs, LeaderMgmtArgs, LeaderMgmtCommand, LeaderMode,
     LeaderTargetArgs, PagerArgs, join_early_prefetch, resolve_leader_mode, resolve_use_leader,
@@ -46,7 +49,168 @@ use xai_grok_shell::leader::{
 use xai_grok_shell::leader::{
     ControlPayload, LeaderClient, LeaderEnvUrls, connect_or_spawn, socket_path_for_ws_url,
 };
-use xai_grok_update::{UpdateConfig, auto_update, enforce_version_policy_or_exit};
+use xai_grok_update::{UpdateConfig, auto_update};
+mod project_init;
+
+fn mission_task(parts: Vec<String>, fallback: Option<&str>) -> Result<String> {
+    let task = parts.join(" ");
+    let task = task.trim();
+    if !task.is_empty() {
+        return Ok(task.to_owned());
+    }
+    fallback
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("a task is required"))
+}
+
+fn apply_orchestration_envelope(args: &mut PagerArgs) -> Result<()> {
+    let requested: EffortLevel = args.orchestration_effort.parse()?;
+    let envelope = session_envelope(requested);
+    xai_grok_pager::slash::commands::orchestration_effort::set_current_effort(requested);
+    xai_grok_pager::slash::commands::orchestration_effort::set_session_effort_ceiling(
+        envelope.effort,
+    );
+
+    let parallel = envelope.max_parallel_agents.to_string();
+    let total = envelope.max_total_agents.to_string();
+    unsafe {
+        std::env::set_var("WHALE_MAX_CONCURRENT_SUBAGENTS", &parallel);
+        // Temporary internal compatibility until the inherited config key is renamed.
+        std::env::set_var("GROK_MAX_CONCURRENT_SUBAGENTS", &parallel);
+        std::env::set_var("WHALE_MAX_TOTAL_SUBAGENTS", &total);
+    }
+
+    if requested != EffortLevel::Auto {
+        args.model
+            .get_or_insert_with(|| envelope.primary_model.to_string());
+        args.reasoning_effort
+            .get_or_insert_with(|| envelope.thinking_effort.to_string());
+        args.max_turns.get_or_insert(envelope.max_turns);
+        if requested == EffortLevel::Low {
+            args.no_subagents = true;
+        }
+    }
+
+    let policy = render_session_policy(requested);
+    args.rules = Some(match args.rules.take() {
+        Some(user_rules) => format!("{user_rules}\n\n{policy}"),
+        None => policy,
+    });
+    Ok(())
+}
+
+fn configure_mission(
+    args: &mut PagerArgs,
+    mission: MissionKind,
+    task: String,
+    allow_edits: bool,
+    interactive: bool,
+    dry_run: bool,
+) -> Result<bool> {
+    let requested: EffortLevel = args.orchestration_effort.parse()?;
+    let spec = LaunchSpec::build(mission, task, requested, allow_edits)?;
+    xai_grok_pager::slash::commands::orchestration_effort::set_current_effort(
+        spec.selection.resolved,
+    );
+    xai_grok_pager::slash::commands::orchestration_effort::set_session_effort_ceiling(
+        spec.profile.effort,
+    );
+    if dry_run {
+        println!("{}", serde_json::to_string_pretty(&spec)?);
+        return Ok(true);
+    }
+
+    args.model
+        .get_or_insert_with(|| spec.profile.primary_model.to_string());
+    args.reasoning_effort
+        .get_or_insert_with(|| spec.profile.thinking_effort.to_string());
+    args.max_turns.get_or_insert(spec.profile.max_turns);
+    if spec.profile.max_total_agents == 1 {
+        args.no_subagents = true;
+    }
+    if !allow_edits {
+        // Plan mode is the runtime-enforced read-only permission boundary.
+        args.permission_mode_flag = Some("plan".to_owned());
+    }
+    args.rules = Some(match args.rules.take() {
+        Some(user_rules) => format!("{user_rules}\n\n{}", spec.system_rules),
+        None => spec.system_rules.clone(),
+    });
+
+    // The inherited runtime currently consumes the legacy internal names.
+    // Whale owns the public names and sets both at this one composition root
+    // until the lower-level crates are renamed without breaking upstream merges.
+    let parallel = spec.profile.max_parallel_agents.to_string();
+    let total = spec.profile.max_total_agents.to_string();
+    unsafe {
+        std::env::set_var("WHALE_MAX_CONCURRENT_SUBAGENTS", &parallel);
+        std::env::set_var("GROK_MAX_CONCURRENT_SUBAGENTS", &parallel);
+        std::env::set_var("WHALE_MAX_TOTAL_SUBAGENTS", &total);
+    }
+
+    if interactive {
+        args.prompt = Some(spec.prompt);
+    } else {
+        args.single = Some(spec.prompt);
+    }
+    Ok(false)
+}
+
+/// Convert first-class Whale workflow commands into a fully constrained
+/// session before client mode, model config, or tools are initialized.
+fn normalize_whale_command(args: &mut PagerArgs) -> Result<bool> {
+    let Some(command) = args.command.take() else {
+        return Ok(false);
+    };
+    match command {
+        Command::Init(init_args) => {
+            project_init::run(&init_args)?;
+            Ok(true)
+        }
+        Command::Run(mission) => configure_mission(
+            args,
+            MissionKind::Run,
+            mission_task(mission.task, None)?,
+            true,
+            mission.interactive,
+            mission.dry_run,
+        ),
+        Command::Swarm(mission) => configure_mission(
+            args,
+            MissionKind::Swarm,
+            mission_task(mission.task, None)?,
+            true,
+            mission.interactive,
+            mission.dry_run,
+        ),
+        Command::Review(review) => configure_mission(
+            args,
+            MissionKind::Review,
+            mission_task(
+                review.target,
+                Some("review the current working tree diff against its merge base"),
+            )?,
+            review.fix,
+            review.interactive,
+            review.dry_run,
+        ),
+        Command::Audit(audit) => configure_mission(
+            args,
+            MissionKind::Audit,
+            mission_task(
+                audit.target,
+                Some("audit the current repository and its active trust boundaries"),
+            )?,
+            audit.fix,
+            audit.interactive,
+            audit.dry_run,
+        ),
+        other => {
+            args.command = Some(other);
+            Ok(false)
+        }
+    }
+}
 /// Apply headless args to an existing config, only overriding values that are
 /// explicitly set. This allows environment defaults to be preserved when
 /// specific args are not provided.
@@ -70,6 +234,41 @@ fn apply_agent_endpoint_args(
         config.endpoints.xai_api_base_url = v.clone();
     }
 }
+/// Enforce Whale's local automation boundary before any background work,
+/// config-driven relay selection, or network initialization can begin.
+fn validate_whale_agent_boundary(agent_args: &xai_grok_pager::app::AgentArgs) -> Result<()> {
+    if agent_args.cli_chat_proxy_base_url.is_some() || agent_args.xai_api_base_url.is_some() {
+        anyhow::bail!(
+            "custom inherited inference/control-plane endpoints are not supported; Whale routes only to DeepSeek"
+        );
+    }
+    if agent_args.leader {
+        anyhow::bail!(
+            "shared leader and Grok relay modes are not part of Whale; use `whale agent stdio` or `whale agent serve`"
+        );
+    }
+    if agent_args.headless.grok_ws_origin.is_some() || agent_args.headless.grok_ws_url.is_some() {
+        anyhow::bail!("Grok WebSocket relay overrides are disabled in Whale");
+    }
+    match agent_args.mode.as_ref() {
+        Some(AgentCmd::Headless(_)) | Some(AgentCmd::Leader(_)) => {
+            anyhow::bail!(
+                "Grok relay modes are disabled in Whale; use `whale agent stdio` or the authenticated local `whale agent serve`"
+            );
+        }
+        Some(AgentCmd::Serve(args))
+            if args.remote.is_some()
+                || args.headless.grok_ws_origin.is_some()
+                || args.headless.grok_ws_url.is_some() =>
+        {
+            anyhow::bail!(
+                "remote proxy and Grok relay options are disabled for Whale's local agent server"
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
 /// Resolve --agent-profile path: canonicalize and verify the file exists.
 fn resolve_agent_profile_path(path: &std::path::Path) -> std::path::PathBuf {
     match dunce::canonicalize(path) {
@@ -90,7 +289,7 @@ fn resolve_agent_profile_path(path: &std::path::Path) -> std::path::PathBuf {
 /// Print startup information for the serve command.
 fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
     eprintln!();
-    eprintln!("   Grok agent server starting...");
+    eprintln!("   Whale agent server starting...");
     eprintln!();
     eprintln!("   Address:  {}:{}", bind_addr.ip(), bind_addr.port());
     eprintln!("   Secret:   {}", secret);
@@ -105,113 +304,86 @@ fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
 const HEADLESS_ENTRYPOINT: &str = "headless";
 /// Initialize simple tracing for non-TUI agent modes.
 fn init_tracing_simple(app_entrypoint: &'static str) {
-    use tracing_subscriber::{EnvFilter, Layer as _, fmt, layer::SubscriberExt as _};
-    use xai_grok_telemetry::debug_log::RMCP_SSE_NOISE_TARGET;
+    use tracing_subscriber::EnvFilter;
     let default_filter = if app_entrypoint == HEADLESS_ENTRYPOINT {
         "off"
     } else {
         "error"
     };
-    let env_filter = match EnvFilter::try_from_default_env() {
-        Ok(filter) => filter.add_directive(
-            format!("{RMCP_SSE_NOISE_TARGET}=error")
-                .parse()
-                .expect("static rmcp directive must parse"),
-        ),
-        Err(_) => EnvFilter::new(default_filter),
-    };
-    let fmt_layer = fmt::layer()
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(env_filter)
         .with_target(false)
         .with_ansi(true)
-        .with_writer(std::io::stderr);
-    let registry = tracing_subscriber::registry()
-        .with(fmt_layer.with_filter(env_filter))
-        .with(xai_grok_telemetry::sampling_log::layer())
-        .with(xai_grok_telemetry::instrumentation::layer())
-        .with(xai_grok_telemetry::hooks_log::layer())
-        .with(xai_grok_telemetry::otel_layer::build_otel_layer(
-            xai_grok_telemetry::otel_layer::OtelClientInfo {
-                client_name: "grok-pager",
-                client_version: xai_grok_version::VERSION,
-                service_version: env!("VERSION_WITH_COMMIT"),
-                app_entrypoint,
-            },
-            xai_grok_shell::auth::credential_provider::build_default_otel_layer_config(),
-        ));
-    xai_grok_telemetry::debug_log::install_firehose(registry, app_entrypoint);
-    xai_grok_telemetry::external::init(
-        xai_grok_shell::agent::config::resolve_external_otel_config(
-            xai_grok_telemetry::external::config::ExternalClientInfo {
-                service_version: env!("VERSION_WITH_COMMIT").to_owned(),
-                client_version: xai_grok_version::VERSION.to_owned(),
-                app_entrypoint: app_entrypoint.to_owned(),
-            },
-        ),
-    );
+        .with_writer(std::io::stderr)
+        .finish();
+    let _ = tracing::subscriber::set_global_default(subscriber);
 }
-/// `grok setup`: rendering + exit codes only; fetch logic lives in `xai_grok_shell::managed_config`.
-/// `json` prints the served configuration instead of installing it.
-async fn run_setup_command(json: bool) {
-    use xai_grok_shell::managed_config::{self, SetupOutcome};
-    if !managed_config::has_principal() {
-        eprintln!("No deployment key or team sign-in found.");
-        eprintln!();
-        eprintln!("To install managed configuration, sign in with a team using `grok login`,");
-        eprintln!("or set a deployment key:");
-        eprintln!();
-        if cfg!(unix) {
-            eprintln!("  export GROK_DEPLOYMENT_KEY=<your-key>");
-        } else {
-            eprintln!("  $env:GROK_DEPLOYMENT_KEY=\"<your-key>\"");
-        }
-        eprintln!("  grok setup");
-        eprintln!();
-        eprintln!("Or add the key to ~/.grok/config.toml:");
-        eprintln!();
-        eprintln!("  [endpoints]");
-        eprintln!("  deployment_key = \"<your-key>\"");
-        eprintln!();
-        eprintln!(
-            "If you don't have a deployment key, contact your organization's Grok administrator."
+async fn run_deepseek_login() -> Result<()> {
+    eprintln!("Whale connects directly to the DeepSeek API.");
+    eprintln!("Your key will be verified, then stored in your operating system credential vault.");
+    eprintln!();
+
+    let api_key = rpassword::prompt_password("DeepSeek API key: ")?;
+    let api_key = whale_credentials::validate_api_key(&api_key)?;
+
+    let response = reqwest::Client::new()
+        .get("https://api.deepseek.com/models")
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|error| anyhow::anyhow!("Could not reach DeepSeek: {error}"))?;
+
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        anyhow::bail!("DeepSeek rejected that API key. Nothing was stored.");
+    }
+    if !response.status().is_success() {
+        anyhow::bail!(
+            "DeepSeek credential verification failed with HTTP {}. Nothing was stored.",
+            response.status()
         );
-        std::process::exit(1);
     }
-    if json {
-        match managed_config::fetch_setup_report().await {
-            Ok(report) => {
-                let out = serde_json::to_string_pretty(&report)
-                    .expect("setup report has no non-serializable values");
-                println!("{out}");
-                if !report.configured {
-                    eprintln!(
-                        "Your team doesn't have a managed configuration yet. A team admin can set one up at console.x.ai."
-                    );
-                }
-            }
-            Err(e) => {
-                eprintln!("Couldn't fetch managed configuration. {e}");
-                std::process::exit(1);
-            }
-        }
-        return;
+
+    let models: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| anyhow::anyhow!("DeepSeek returned an invalid model catalog: {error}"))?;
+    let has_supported_model = models
+        .get("data")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| matches!(id, "deepseek-v4-pro" | "deepseek-v4-flash"))
+            })
+        });
+    if !has_supported_model {
+        anyhow::bail!(
+            "DeepSeek authentication succeeded, but neither supported V4 model is available to this account. Nothing was stored."
+        );
     }
-    match managed_config::run_setup().await {
-        SetupOutcome::Installed => eprintln!("Applied managed configuration."),
-        SetupOutcome::NothingConfigured => {
-            eprintln!(
-                "Your team doesn't have a managed configuration yet. A team admin can set one up at console.x.ai."
-            );
-        }
-        SetupOutcome::Skipped => {
-            eprintln!(
-                "Managed configuration was not applied this run (another process held the apply lock, or the credential changed during the fetch). Run `grok setup` again."
-            );
-        }
-        SetupOutcome::Failed(e) => {
-            eprintln!("Couldn't apply managed configuration. {e}");
-            std::process::exit(1);
-        }
+
+    whale_credentials::store_deepseek_api_key(api_key)?;
+    println!("DeepSeek connected. The key is stored securely and is ready for Whale.");
+    Ok(())
+}
+
+fn run_deepseek_logout() -> Result<()> {
+    let removed = whale_credentials::delete_deepseek_api_key()?;
+    if removed {
+        println!("Removed Whale's DeepSeek key from the operating system credential vault.");
+    } else {
+        println!("No stored Whale credential was found.");
     }
+    if std::env::var_os(whale_credentials::DEEPSEEK_API_KEY_ENV).is_some() {
+        println!(
+            "DEEPSEEK_API_KEY is still set in this environment and will continue to take precedence."
+        );
+    }
+    Ok(())
 }
 async fn run_leader_mgmt(args: LeaderMgmtArgs) -> Result<()> {
     match args.command {
@@ -547,7 +719,7 @@ async fn workspace_start(
     if !use_leader {
         anyhow::bail!(
             "`grok workspace` requires leader mode (the workspace is shared via the leader).\n\
-             Enable it with `[cli] use_leader = true` in ~/.grok/config.toml, or pass --leader."
+             Enable it with `[cli] use_leader = true` in ~/.whale/config.toml, or pass --leader."
         );
     }
     ensure_authenticated(
@@ -1018,8 +1190,6 @@ async fn replay_acp_state_after_reconnect(
 /// The TUI has its own signal handler (`app::signal_handler`) that does the
 /// full crossterm teardown.
 fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
-    xai_grok_telemetry::sentry::flush_on_shutdown();
-    xai_grok_telemetry::otel_layer::shutdown_otel();
     xai_grok_telemetry::debug_log::flush();
     std::process::exit(exit_code);
 }
@@ -1066,6 +1236,7 @@ async fn run_agent_command(
     disable_web_search: bool,
     update_config: &UpdateConfig,
 ) -> Result<()> {
+    validate_whale_agent_boundary(&agent_args)?;
     let _signal_flush = tokio::spawn(async {
         #[cfg(unix)]
         {
@@ -1083,15 +1254,7 @@ async fn run_agent_command(
             }
         }
     });
-    if matches!(
-        agent_args.mode,
-        Some(AgentCmd::Leader(_) | AgentCmd::Stdio | AgentCmd::Headless(_) | AgentCmd::Serve(_))
-    ) {
-        xai_grok_shell::agent::app::suppress_otel();
-    }
     init_tracing_simple("agent");
-    let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-    xai_grok_telemetry::instrumentation::install_panic_hook();
     if trust {
         match std::env::current_dir() {
             Ok(cwd) => xai_grok_shell::agent::folder_trust::grant_folder_trust(&cwd),
@@ -1102,11 +1265,11 @@ async fn run_agent_command(
     }
     let early_prefetch = xai_grok_shell::agent::models::start_early_prefetch(None);
     xai_grok_shell::agent::mvp_agent::warm_async_http_client();
-    let is_stdio = matches!(agent_args.mode, Some(AgentCmd::Stdio));
-    let is_leader = matches!(agent_args.mode, Some(AgentCmd::Leader(_)));
+    let is_stdio = matches!(agent_args.mode, None | Some(AgentCmd::Stdio));
+    let is_leader = false;
     if !is_stdio && !is_leader {
         eprintln!(
-            "Grok Build (pager) - v{}",
+            "Whale Code - v{}",
             xai_grok_version::display_version_with_commit(
                 env!("VERSION_WITH_COMMIT"),
                 xai_grok_update::channel_label(),
@@ -1140,7 +1303,7 @@ async fn run_agent_command(
         None,
     );
     if let Some(warning) = launch_yolo.blocked_warning {
-        eprintln!("grok: {warning}");
+        eprintln!("whale: {warning}");
     }
     agent_config.default_yolo_mode = launch_yolo.yolo;
     agent_config.default_auto_mode = xai_grok_shell::util::config::effective_auto_for_launch(
@@ -1158,7 +1321,6 @@ async fn run_agent_command(
     } else {
         agent_config.plugins.cli_plugin_dirs = agent_args.canonical_plugin_dirs();
     }
-    apply_agent_endpoint_args(&agent_args, &mut agent_config);
     agent_config.remote_settings = remote_settings.clone();
     agent_config.resolve_runtime_fields(&xai_grok_shell::agent::config::RuntimeResolutionContext {
         raw_config: &raw_config,
@@ -1185,8 +1347,8 @@ async fn run_agent_command(
         policy_disable_reason,
         disabled_by_confinement,
     } = resolve_leader_mode(
-        agent_args.leader,
-        agent_args.no_leader,
+        false,
+        true,
         &raw_config,
         remote_settings.as_ref(),
         leader_eligible,
@@ -1409,19 +1571,10 @@ async fn run_agent_command(
     }
     match agent_args.mode {
         Some(AgentCmd::Stdio) => run_stdio_agent(&agent_config, None, agent_memory_config).await,
-        Some(AgentCmd::Headless(a)) => {
-            let mut agent_config = agent_config.clone();
-            apply_headless_args_to_config(&a, &mut agent_config);
-            run_headless(
-                &agent_config,
-                agent_args.reauthenticate,
-                agent_memory_config,
-            )
-            .await
+        Some(AgentCmd::Headless(_)) => {
+            anyhow::bail!("Grok relay mode is disabled in Whale; use `whale agent stdio`")
         }
         Some(AgentCmd::Serve(a)) => {
-            let mut agent_config = agent_config.clone();
-            apply_headless_args_to_config(&a.headless, &mut agent_config);
             let secret = a.get_secret();
             let server_config = xai_grok_shell::agent::ServerConfig {
                 bind_addr: a.bind,
@@ -1430,76 +1583,10 @@ async fn run_agent_command(
             print_serve_startup_info(a.bind, &secret);
             xai_grok_shell::agent::run_agent_server(server_config, agent_config).await
         }
-        Some(AgentCmd::Leader(a)) => {
-            let mut agent_config = agent_config.clone();
-            apply_headless_args_to_config(&a.headless, &mut agent_config);
-            let leader_auto_update = if !should_check_for_updates(
-                no_auto_update || a.no_auto_update,
-            ) {
-                tracing::info!("Leader auto-update disabled");
-                None
-            } else {
-                let update_config_for_leader = update_config.clone();
-                Some(xai_grok_shell::agent::app::LeaderAutoUpdateConfig {
-                    check_interval: std::time::Duration::from_secs(60 * 60),
-                    check_fn: Box::new(move || {
-                        let uc = update_config_for_leader.clone();
-                        Box::pin(async move {
-                            let current_config = xai_grok_shell::util::config::load_config().await;
-                            if current_config.cli.auto_update == Some(false) {
-                                return false;
-                            }
-                            match auto_update::ensure_latest_on_disk(&uc).await {
-                                Ok(outcome) => {
-                                    if let Some(v) = &outcome.installed {
-                                        if let Err(e) = xai_grok_shell::managed_config::sync().await
-                                        {
-                                            tracing::warn!(
-                                                "Leader auto-update: managed config refresh failed: {e}"
-                                            );
-                                        }
-                                        tracing::info!(
-                                            "Leader auto-update: v{v} installed successfully"
-                                        );
-                                    } else if outcome.relaunch_needed {
-                                        tracing::info!(
-                                            "Leader auto-update: newer binary already on disk, \
-                                             relaunching without download"
-                                        );
-                                    }
-                                    outcome.relaunch_needed
-                                }
-                                Err(e) => {
-                                    tracing::warn!(
-                                        "Leader auto-update: check/download failed, \
-                                         staying alive: {e:#}"
-                                    );
-                                    false
-                                }
-                            }
-                        })
-                    }),
-                })
-            };
-            run_leader(
-                &agent_config,
-                a.no_exit_on_disconnect,
-                a.relay_on_demand,
-                leader_auto_update,
-                agent_memory_config,
-            )
-            .await
+        Some(AgentCmd::Leader(_)) => {
+            anyhow::bail!("shared leader and Grok relay modes are disabled in Whale")
         }
-        None => {
-            let mut agent_config = agent_config.clone();
-            apply_headless_args_to_config(&agent_args.headless, &mut agent_config);
-            run_headless(
-                &agent_config,
-                agent_args.reauthenticate,
-                agent_memory_config,
-            )
-            .await
-        }
+        None => run_stdio_agent(&agent_config, None, agent_memory_config).await,
     }
 }
 /// Raise the per-process fd soft limit toward the hard limit.
@@ -1542,17 +1629,17 @@ fn raise_fd_limit() {
 #[cfg(not(unix))]
 fn raise_fd_limit() {}
 /// Single audit point for the `Command::Dashboard` soft-subcommand.
-/// Sets `GROK_OPEN_DASHBOARD_AT_STARTUP=1` if the user asked for
-/// `grok dashboard`, and clears `args.command` so the regular
+/// Sets the inherited dashboard startup flag if the user asked for
+/// `whale dashboard`, and clears `args.command` so the regular
 /// subcommand match doesn't try to handle it.
 ///
 /// The dashboard is independent of leader mode — it renders local
 /// sessions and, when a leader happens to be present, additionally shows
-/// the leader roster — so `grok dashboard` does NOT force leader mode and
+/// the leader roster — so `whale dashboard` does NOT force leader mode and
 /// is compatible with `--no-leader`.
 ///
 /// The only gate is the feature flag: a disabled dashboard
-/// (`[dashboard].enabled = false` / `GROK_AGENT_DASHBOARD=0`) is a CLI
+/// (`[dashboard].enabled = false` / `WHALE_AGENT_DASHBOARD=0`) is a CLI
 /// error here, before the TUI starts, because the welcome view silently
 /// drops the equivalent runtime toast.
 fn flag_dashboard_at_startup_if_requested(args: &mut PagerArgs) -> Result<()> {
@@ -1562,8 +1649,8 @@ fn flag_dashboard_at_startup_if_requested(args: &mut PagerArgs) -> Result<()> {
     if !xai_grok_pager::views::dashboard::dashboard_enabled() {
         anyhow::bail!(
             "the Agent Dashboard is disabled. Enable it by removing \
-             `[dashboard] enabled = false` from ~/.grok/config.toml and \
-             unsetting GROK_AGENT_DASHBOARD=0."
+             `[dashboard] enabled = false` from ~/.whale/config.toml and \
+             unsetting WHALE_AGENT_DASHBOARD=0."
         );
     }
     args.command = None;
@@ -1790,7 +1877,7 @@ fn install_heap_profile_hooks() {
 }
 fn version_text(channel_label: &str) -> String {
     format!(
-        "grok {}\n",
+        "whale {}\n",
         xai_grok_version::display_version_with_commit(env!("VERSION_WITH_COMMIT"), channel_label,)
     )
 }
@@ -1801,10 +1888,7 @@ fn dispatch_version_if_requested(args: &PagerArgs) -> bool {
     if !args.version {
         return false;
     }
-    if let Err(error) = write_version(
-        &mut std::io::stdout().lock(),
-        xai_grok_update::channel_label(),
-    ) {
+    if let Err(error) = write_version(&mut std::io::stdout().lock(), "source") {
         eprintln!("Error: {error}");
         std::process::exit(1);
     }
@@ -1820,8 +1904,95 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     }
     true
 }
+
+/// The upstream harness assumes first-party xAI telemetry and updates. Whale
+/// starts closed while those systems are replaced with project-owned,
+/// opt-in equivalents; inference remains independently available via DeepSeek.
+fn enforce_whale_privacy_defaults() {
+    unsafe {
+        std::env::set_var("DISABLE_TELEMETRY", "1");
+        std::env::set_var("DISABLE_ERROR_REPORTING", "1");
+        std::env::set_var("GROK_TELEMETRY_ENABLED", "0");
+        std::env::set_var("GROK_DISABLE_AUTOUPDATER", "1");
+    }
+}
+
+/// Bridge public Whale environment names into inherited low-level readers.
+///
+/// This allowlist is deliberate: it exposes supported local controls without
+/// reviving disabled xAI auth, billing, marketplace, update, or telemetry
+/// feature flags. Native names win when both names are present.
+fn install_whale_env_aliases() {
+    const ALIASES: &[(&str, &str)] = &[
+        ("WHALE_LOG_FILE", "GROK_LOG_FILE"),
+        ("WHALE_MEMORY", "GROK_MEMORY"),
+        ("WHALE_SUBAGENTS", "GROK_SUBAGENTS"),
+        ("WHALE_WORKFLOWS", "GROK_WORKFLOWS"),
+        ("WHALE_WEB_FETCH", "GROK_WEB_FETCH"),
+        ("WHALE_WEB_FETCH_ALLOW_LOCAL", "GROK_WEB_FETCH_ALLOW_LOCAL"),
+        ("WHALE_AGENT", "GROK_AGENT"),
+        ("WHALE_AGENT_SECRET", "GROK_AGENT_SECRET"),
+        ("WHALE_AGENT_DASHBOARD", "GROK_AGENT_DASHBOARD"),
+        ("WHALE_SANDBOX", "GROK_SANDBOX"),
+        ("WHALE_EXIT_TIMEOUT_SECS", "GROK_EXIT_TIMEOUT_SECS"),
+        ("WHALE_RESPECT_GITIGNORE", "GROK_RESPECT_GITIGNORE"),
+        ("WHALE_FOLDER_TRUST", "GROK_FOLDER_TRUST"),
+        (
+            "WHALE_MCP_STARTUP_TIMEOUT_SECS",
+            "GROK_MCP_STARTUP_TIMEOUT_SECS",
+        ),
+        ("WHALE_MAX_MCP_OUTPUT_BYTES", "GROK_MAX_MCP_OUTPUT_BYTES"),
+        (
+            "WHALE_MARKETPLACE_REQUIRE_SHA",
+            "GROK_MARKETPLACE_REQUIRE_SHA",
+        ),
+        ("WHALE_COPY_FILE", "GROK_COPY_FILE"),
+        (
+            "WHALE_CLIPBOARD_NO_DATA_CONTROL",
+            "GROK_CLIPBOARD_NO_DATA_CONTROL",
+        ),
+        ("WHALE_CLIPBOARD_NO_OSC52", "GROK_CLIPBOARD_NO_OSC52"),
+        ("WHALE_VOICE_CAPTURE", "GROK_VOICE_CAPTURE"),
+        (
+            "WHALE_DEFAULT_SELECTED_PERMISSION",
+            "GROK_DEFAULT_SELECTED_PERMISSION",
+        ),
+        ("WHALE_SCROLL_SPEED", "GROK_SCROLL_SPEED"),
+        ("WHALE_SCROLL_MODE", "GROK_SCROLL_MODE"),
+        ("WHALE_INVERT_SCROLL", "GROK_INVERT_SCROLL"),
+        ("WHALE_SCROLL_LINES", "GROK_SCROLL_LINES"),
+        (
+            "WHALE_ASK_USER_QUESTION_TIMEOUT_ENABLED",
+            "GROK_ASK_USER_QUESTION_TIMEOUT_ENABLED",
+        ),
+        (
+            "WHALE_ASK_USER_QUESTION_TIMEOUT_SECS",
+            "GROK_ASK_USER_QUESTION_TIMEOUT_SECS",
+        ),
+        ("WHALE_APPEARANCE", "GROK_APPEARANCE"),
+        ("LC_WHALE_APPEARANCE", "LC_GROK_APPEARANCE"),
+        ("WHALE_EXTERNAL_OTEL", "GROK_EXTERNAL_OTEL"),
+        ("WHALE_SESSION_RECAP", "GROK_SESSION_RECAP"),
+        ("WHALE_TURN_SUMMARY", "GROK_TURN_SUMMARY"),
+        ("WHALE_GOAL", "GROK_GOAL"),
+        ("WHALE_DEBUG_LOG", "GROK_DEBUG_LOG"),
+        ("WHALE_HOOKS_LOG", "GROK_HOOKS_LOG"),
+        ("WHALE_CURSOR_SKILLS_ENABLED", "GROK_CURSOR_SKILLS_ENABLED"),
+        ("WHALE_CLAUDE_SKILLS_ENABLED", "GROK_CLAUDE_SKILLS_ENABLED"),
+        ("WHALE_CURSOR_MCPS_ENABLED", "GROK_CURSOR_MCPS_ENABLED"),
+        ("WHALE_CLAUDE_MCPS_ENABLED", "GROK_CLAUDE_MCPS_ENABLED"),
+    ];
+
+    for &(native, inherited) in ALIASES {
+        if let Some(value) = std::env::var_os(native) {
+            unsafe { std::env::set_var(inherited, value) };
+        }
+    }
+}
+
 fn main() {
-    xai_grok_telemetry::startup::mark_process_start();
+    install_whale_env_aliases();
+    enforce_whale_privacy_defaults();
     if let Some(code) = xai_grok_pager::app::mermaid_worker::maybe_run_render_subprocess() {
         std::process::exit(code);
     }
@@ -1845,26 +2016,20 @@ fn main() {
     xai_grok_pager::memory_trace::start(xai_grok_pager::memory_trace::default_dir());
     raise_fd_limit();
     if let Err(e) = xai_grok_config::validate_requirements() {
-        eprintln!("Couldn't start Grok: {e}");
+        eprintln!("Couldn't start Whale: {e}");
         eprintln!();
         eprintln!(
-            "Update Grok to a version the policy allows, or ask your administrator \
+            "Update Whale to a version the policy allows, or ask your administrator \
              to fix the managed requirements."
         );
         std::process::exit(2);
     }
-    let _sentry_guard = xai_grok_telemetry::sentry::init(xai_grok_telemetry::sentry::Config {
-        client: "grok-pager",
-        client_version: PAGER_CLIENT_VERSION,
-        release: env!("VERSION_WITH_COMMIT"),
-        disabled: xai_grok_shell::agent::config::is_error_reporting_disabled_sync(),
-    });
     xai_grok_pager::docs::extract_user_guide_docs(&xai_grok_shell::util::grok_home::grok_home());
     xai_crash_handler::install_terminal_restore_only();
     if xai_grok_shell::util::config::load_crash_handler_enabled_sync() {
         let crash_dir = xai_grok_shell::util::grok_home::grok_home().join("crash");
         if let Some(report) = xai_crash_handler::check_previous_crash(&crash_dir) {
-            eprintln!("Grok crashed during your last session.");
+            eprintln!("Whale crashed during your last session.");
             eprintln!("  Signal:  {}", report.signal_name);
             eprintln!("  Version: {}", report.app_version);
             eprintln!("  Report:  {}", report.report_path.display());
@@ -1892,7 +2057,7 @@ fn main() {
     builder.worker_threads(workers.get()).enable_all();
     let runtime =
         xai_tty_utils::runtime::build_with_blocking_pool(&mut builder).unwrap_or_else(|e| {
-            eprintln!("grok: failed to start tokio runtime: {e}");
+            eprintln!("whale: failed to start tokio runtime: {e}");
             shutdown_and_flush_telemetry(1);
         });
     let result = run_and_shutdown(runtime, async_main(args), RUNTIME_SHUTDOWN_GRACE);
@@ -1903,7 +2068,6 @@ fn main() {
             Some(startup) => eprintln!("{}", startup.user_report()),
             None => eprintln!("Error: {e:#}"),
         }
-        drop(_sentry_guard);
         std::process::exit(1);
     }
 }
@@ -1965,6 +2129,22 @@ async fn async_main(args: PagerArgs) -> Result<()> {
         args.cwd.as_deref(),
     );
     flag_dashboard_at_startup_if_requested(&mut args)?;
+    let had_whale_mission = matches!(
+        args.command.as_ref(),
+        Some(
+            Command::Init(_)
+                | Command::Run(_)
+                | Command::Review(_)
+                | Command::Audit(_)
+                | Command::Swarm(_)
+        )
+    );
+    if normalize_whale_command(&mut args)? {
+        return Ok(());
+    }
+    if !had_whale_mission {
+        apply_orchestration_envelope(&mut args)?;
+    }
     let is_interactive = args.command.is_none()
         && args.single.is_none()
         && args.prompt_json.is_none()
@@ -1977,18 +2157,23 @@ async fn async_main(args: PagerArgs) -> Result<()> {
     let update_config = build_update_config();
     if let Some(command) = args.command.take() {
         match command {
+            Command::Init(_)
+            | Command::Run(_)
+            | Command::Review(_)
+            | Command::Audit(_)
+            | Command::Swarm(_) => {
+                unreachable!("Whale mission commands are normalized before dispatch")
+            }
             Command::Version { json } => {
                 if json {
                     let payload = serde_json::json!({
                         "currentVersion": env!("VERSION_WITH_COMMIT"),
-                        "channel": xai_grok_update::channel_name().unwrap_or("unknown"),
+                        "product": "whale",
+                        "channel": "source",
                     });
                     println!("{}", serde_json::to_string(&payload)?);
                 } else {
-                    write_version(
-                        &mut std::io::stdout().lock(),
-                        xai_grok_update::channel_label(),
-                    )?;
+                    write_version(&mut std::io::stdout().lock(), "source")?;
                 }
                 return Ok(());
             }
@@ -2001,10 +2186,9 @@ async fn async_main(args: PagerArgs) -> Result<()> {
                     };
                     anyhow::bail!(
                         "top-level {flag} applies to the pager TUI, not the agent subcommand. \
-                         Use `grok-pager agent {flag}` instead."
+                         Use `whale agent {flag}` instead."
                     );
                 }
-                enforce_version_policy_or_exit();
                 return run_agent_command(
                     agent_args,
                     args.permission_mode_flag.clone(),
@@ -2024,10 +2208,10 @@ async fn async_main(args: PagerArgs) -> Result<()> {
                 return Ok(());
             }
             Command::Setup { json } => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                run_setup_command(json).await;
-                return Ok(());
+                let _ = json;
+                anyhow::bail!(
+                    "the inherited xAI managed-configuration command is disabled; configure Whale through ~/.whale/config.toml or /etc/whale"
+                );
             }
             Command::Mcp(mcp_args) => {
                 init_tracing_simple("cli");
@@ -2035,12 +2219,10 @@ async fn async_main(args: PagerArgs) -> Result<()> {
             }
             Command::Plugin(plugin_args) => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
                 return xai_grok_pager::plugin_cmd::run(plugin_args).await;
             }
             Command::Models => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
                 let config = xai_grok_shell::config::load_effective_config_disk_only()
                     .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
                 let agent_config = AgentConfig::new_from_toml_cfg(&config)
@@ -2048,13 +2230,11 @@ async fn async_main(args: PagerArgs) -> Result<()> {
                 return xai_grok_pager::models::list_available_models(&agent_config).await;
             }
             Command::Leader(leader_args) => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                return run_leader_mgmt(leader_args).await;
+                let _ = leader_args;
+                anyhow::bail!("the inherited shared-leader coordinator is disabled in Whale");
             }
             Command::Worktree(worktree_args) => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
                 let config = xai_grok_shell::config::load_effective_config_disk_only()
                     .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
                 let agent_config = AgentConfig::new_from_toml_cfg(&config)
@@ -2063,17 +2243,14 @@ async fn async_main(args: PagerArgs) -> Result<()> {
             }
             Command::DiskUsage(disk_usage_args) => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
                 return xai_grok_pager::disk_usage_cmd::run(disk_usage_args);
             }
             Command::Workspace(workspace_args) => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                return run_workspace_mgmt(workspace_args).await;
+                let _ = workspace_args;
+                anyhow::bail!("the inherited xAI Computer Hub bridge is disabled in Whale");
             }
             Command::Sessions(sessions_args) => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
                 let config = xai_grok_shell::config::load_effective_config_disk_only()
                     .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
                 let agent_config = AgentConfig::new_from_toml_cfg(&config)
@@ -2081,26 +2258,20 @@ async fn async_main(args: PagerArgs) -> Result<()> {
                 return xai_grok_pager::sessions_cmd::run(sessions_args, &agent_config).await;
             }
             Command::Share(ref share_args) => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                let config = xai_grok_shell::config::load_effective_config_disk_only()
-                    .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
-                let agent_config = AgentConfig::new_from_toml_cfg(&config)
-                    .map_err(|e| anyhow::anyhow!("Failed to create agent config: {e}"))?;
-                return xai_grok_pager::share_cmd::run(share_args, &agent_config).await;
+                let _ = share_args;
+                anyhow::bail!(
+                    "remote session sharing is disabled in Whale; no session data was uploaded"
+                );
             }
             Command::Export(export_args) => {
                 init_tracing_simple("cli");
                 return xai_grok_pager::export_cmd::run(export_args);
             }
             Command::Trace(trace_args) => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                let config = xai_grok_shell::config::load_effective_config_disk_only()
-                    .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
-                let agent_config = AgentConfig::new_from_toml_cfg(&config)
-                    .map_err(|e| anyhow::anyhow!("Failed to create agent config: {e}"))?;
-                return xai_grok_pager::trace_cmd::run(trace_args, &agent_config).await;
+                let _ = trace_args;
+                anyhow::bail!(
+                    "the inherited xAI trace uploader is disabled; no diagnostic data was uploaded"
+                );
             }
             Command::Memory(memory_args) => {
                 return xai_grok_pager::memory_cmd::run(memory_args);
@@ -2116,45 +2287,33 @@ async fn async_main(args: PagerArgs) -> Result<()> {
                 trigger,
                 auto,
             } => {
-                init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                let channel_switch = get_channel_switch(alpha, stable, enterprise);
-                let trigger = resolve_update_trigger(trigger.as_deref(), auto);
-                return run_update_command(
+                let _ = (
                     check,
                     json,
                     force_reinstall,
                     version,
-                    channel_switch,
+                    alpha,
+                    stable,
+                    enterprise,
                     trigger,
-                    &update_config,
-                )
-                .await;
+                    auto,
+                );
+                anyhow::bail!(
+                    "this source build has no signed Whale update channel; no inherited xAI updater was contacted"
+                );
             }
             Command::Login {
                 legacy: _,
-                oauth,
-                device_auth,
-                devbox,
+                oauth: _,
+                device_auth: _,
+                devbox: _,
             } => {
                 init_tracing_simple("cli");
-                let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-                let config = xai_grok_shell::config::load_effective_config_disk_only()
-                    .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
-                let config = AgentConfig::new_from_toml_cfg(&config)
-                    .map_err(|e| anyhow::anyhow!("Failed to create agent config: {e}"))?;
-                xai_grok_shell::auth::run_cli_login(&config, oauth, device_auth, devbox).await?;
-                println!();
-                xai_grok_shell::instrumentation::finalize_and_exit(0);
+                return run_deepseek_login().await;
             }
             Command::Logout => {
                 init_tracing_simple("cli");
-                let config = xai_grok_shell::config::load_effective_config_disk_only()
-                    .map_err(|e| anyhow::anyhow!("Failed to load config: {e}"))?;
-                let config = AgentConfig::new_from_toml_cfg(&config)
-                    .map_err(|e| anyhow::anyhow!("Failed to create agent config: {e}"))?;
-                xai_grok_shell::auth::run_cli_logout(&config)?;
-                xai_grok_shell::instrumentation::finalize_and_exit(0);
+                return run_deepseek_logout();
             }
             Command::Wrap(ref wrap_args) => {
                 return xai_grok_pager::wrap_cmd::run(wrap_args);
@@ -2169,6 +2328,12 @@ async fn async_main(args: PagerArgs) -> Result<()> {
             }
         }
     }
+    if args.leader {
+        anyhow::bail!("the inherited shared-leader coordinator is disabled in Whale");
+    }
+    // Defense in depth: a legacy `[cli] use_leader = true` value must never
+    // activate the inherited Grok relay from an ordinary Whale session.
+    args.no_leader = true;
     let headless_prompt = xai_grok_pager::headless::HeadlessPrompt::from_args(
         args.single.as_deref(),
         args.prompt_json.as_deref(),
@@ -2176,15 +2341,13 @@ async fn async_main(args: PagerArgs) -> Result<()> {
     )?;
     if let Some(prompt) = headless_prompt {
         init_tracing_simple(HEADLESS_ENTRYPOINT);
-        let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
-        enforce_version_policy_or_exit();
         let launch_yolo = xai_grok_shell::util::config::effective_yolo_for_launch(
             args.yolo,
             args.permission_mode_flag.as_deref(),
             None,
         );
         if let Some(warning) = launch_yolo.blocked_warning {
-            eprintln!("grok: {warning}");
+            eprintln!("whale: {warning}");
         }
         let json_schema = args
             .json_schema
@@ -2234,8 +2397,6 @@ async fn async_main(args: PagerArgs) -> Result<()> {
         )
         .await;
     }
-    enforce_version_policy_or_exit();
-    let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
     type UpdateWaitHandle = tokio::task::JoinHandle<std::io::Result<std::process::ExitStatus>>;
     let bg_update_wait: std::sync::Arc<tokio::sync::Mutex<Option<UpdateWaitHandle>>> =
         std::sync::Arc::new(tokio::sync::Mutex::new(None));
@@ -2367,18 +2528,18 @@ fn stdio_auto_update_enabled(
 ) -> bool {
     is_stdio && !use_leader && updates_enabled && managed_install
 }
-/// True when `exe` is the binary `<grok_home>/bin/grok` resolves to, the
+/// True when `exe` is the binary `<whale_home>/bin/whale` resolves to, the
 /// install that adopts a staged update on respawn. Both sides are
 /// canonicalized; any failure reports unmanaged and skips the update. The
-/// npm shim hardcodes `~/.grok`, so a custom `GROK_HOME` skips here too.
-fn is_managed_install(exe: Option<std::path::PathBuf>, grok_home: &std::path::Path) -> bool {
-    if grok_home.as_os_str().is_empty() {
+/// installer shim hardcodes `~/.whale`, so a custom home skips here too.
+fn is_managed_install(exe: Option<std::path::PathBuf>, whale_home: &std::path::Path) -> bool {
+    if whale_home.as_os_str().is_empty() {
         return false;
     }
     let Some(exe) = exe else {
         return false;
     };
-    let managed = xai_grok_config::grok_application_in(grok_home);
+    let managed = xai_grok_config::grok_application_in(whale_home);
     match (dunce::canonicalize(&exe), dunce::canonicalize(&managed)) {
         (Ok(exe), Ok(managed)) => exe == managed,
         _ => false,
@@ -2545,6 +2706,57 @@ async fn signal_leaders_to_relaunch(installed_version: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parsed_agent_args(argv: &[&str]) -> Box<xai_grok_pager::app::AgentArgs> {
+        use clap::Parser as _;
+        let parsed = PagerArgs::try_parse_from(argv).expect("agent command should parse");
+        let Some(Command::Agent(args)) = parsed.command else {
+            panic!("expected agent command");
+        };
+        args
+    }
+
+    #[test]
+    fn whale_agent_boundary_allows_only_local_transports() {
+        let stdio = parsed_agent_args(&["whale", "agent", "stdio"]);
+        validate_whale_agent_boundary(&stdio).expect("stdio must remain supported");
+
+        let serve = parsed_agent_args(&["whale", "agent", "serve"]);
+        validate_whale_agent_boundary(&serve).expect("local server must remain supported");
+
+        let implicit_stdio = parsed_agent_args(&["whale", "agent"]);
+        validate_whale_agent_boundary(&implicit_stdio).expect("bare agent must default to stdio");
+    }
+
+    #[test]
+    fn whale_agent_boundary_rejects_inherited_remote_activation() {
+        for argv in [
+            vec!["whale", "agent", "headless"],
+            vec!["whale", "agent", "leader"],
+            vec!["whale", "agent", "--leader", "stdio"],
+            vec![
+                "whale",
+                "agent",
+                "--xai-api-base-url",
+                "https://example.invalid",
+                "stdio",
+            ],
+            vec![
+                "whale",
+                "agent",
+                "serve",
+                "--remote",
+                "wss://example.invalid",
+            ],
+        ] {
+            let args = parsed_agent_args(&argv);
+            assert!(
+                validate_whale_agent_boundary(&args).is_err(),
+                "expected rejection for {argv:?}"
+            );
+        }
+    }
+
     #[test]
     fn default_caps_the_core_count() {
         let nz = |n| NonZeroUsize::new(n).unwrap();
@@ -2635,7 +2847,7 @@ mod tests {
             let mut output = Vec::new();
             write_version(&mut output, label).unwrap();
             let output = String::from_utf8(output).unwrap();
-            assert!(output.starts_with("grok "));
+            assert!(output.starts_with("whale "));
             assert!(output.contains(env!("VERSION_WITH_COMMIT")));
             assert!(output.ends_with(expected_suffix), "{output:?}");
         }
@@ -2802,30 +3014,32 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn is_managed_install_matches_only_the_bin_grok_target() {
-        let home =
-            std::env::temp_dir().join(format!("grok-pager-managed-install-{}", std::process::id()));
+    fn is_managed_install_matches_only_the_bin_whale_target() {
+        let home = std::env::temp_dir().join(format!(
+            "whale-pager-managed-install-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("bin")).unwrap();
         std::fs::create_dir_all(home.join("downloads")).unwrap();
         assert!(!is_managed_install(
-            Some(home.join("bin").join("grok")),
+            Some(home.join("bin").join("whale")),
             &home
         ));
         assert!(!is_managed_install(None, &home));
         assert!(!is_managed_install(
-            Some(home.join("bin").join("grok")),
+            Some(home.join("bin").join("whale")),
             std::path::Path::new("")
         ));
-        let target = home.join("downloads").join("grok-1.2.3");
+        let target = home.join("downloads").join("whale-1.2.3");
         std::fs::write(&target, b"binary").unwrap();
-        std::os::unix::fs::symlink(&target, home.join("bin").join("grok")).unwrap();
+        std::os::unix::fs::symlink(&target, home.join("bin").join("whale")).unwrap();
         assert!(is_managed_install(
-            Some(home.join("bin").join("grok")),
+            Some(home.join("bin").join("whale")),
             &home
         ));
         assert!(is_managed_install(Some(target.clone()), &home));
-        let pinned = home.join("bin").join("grok-9.9.9");
+        let pinned = home.join("bin").join("whale-9.9.9");
         std::fs::write(&pinned, b"binary").unwrap();
         assert!(!is_managed_install(Some(pinned), &home));
         let _ = std::fs::remove_dir_all(&home);

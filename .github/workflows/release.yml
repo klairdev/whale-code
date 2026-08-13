@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  source-gate:
+    name: Source release gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' crates/codegen/xai-grok-pager-bin/Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libfontconfig1-dev libssl-dev
+
+      - name: Install pinned build helper
+        run: cargo install dotslash --locked --version 0.5.7
+
+      - name: Run release verification
+        run: scripts/verify.sh full
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: source-gate
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            binary: target/release/whale
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: target/release/whale
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: target/release/whale
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary: target/release/whale
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: target/release/whale.exe
+    runs-on: ${{ matrix.runner }}
+    env:
+      WHALE_VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Normalize version
+        shell: bash
+        run: echo "WHALE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libfontconfig1-dev libssl-dev
+
+      - name: Install pinned build helper
+        run: cargo install dotslash --locked --version 0.5.7
+
+      - name: Build release binary
+        run: cargo build -p xai-grok-pager-bin --release --locked
+
+      - name: Add verifiable ad hoc macOS signature
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --sign - "${{ matrix.binary }}"
+          codesign --verify --strict "${{ matrix.binary }}"
+
+      - name: Package Unix release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: scripts/package-release.sh "${{ matrix.binary }}" "${{ matrix.target }}" dist
+
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/package-release.ps1 -Binary "${{ matrix.binary }}" -Target "${{ matrix.target }}" -OutputDir dist
+
+      - name: Upload package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: whale-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Attest and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download platform packages
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create independent checksum manifest
+        shell: bash
+        run: |
+          cd dist
+          find . -maxdepth 1 -type f ! -name '*.sha256' -print0 \
+            | sort -z \
+            | xargs -0 sha256sum \
+            | sed 's#  \./#  #' > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Attest release artifacts
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: dist/*
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --verify-tag \
+              --title "Whale Code $GITHUB_REF_NAME" \
+              --generate-notes
+          fi

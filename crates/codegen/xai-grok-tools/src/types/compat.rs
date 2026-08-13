@@ -1,7 +1,7 @@
 //! Vendor compatibility configuration for third-party agent surfaces
 //! (skills, rules, agents, MCPs, hooks, sessions).
 //!
-//! Historically the agent hard-coded the dir lists `[".grok", ".agents",
+//! Historically the agent hard-coded the dir lists `[".whale", ".agents",
 //! ".claude", ".cursor"]` (and `RULES_DIRS` / `AGENT_FILENAMES`) across ~6
 //! call sites in three crates. This module now owns the canonical cell registry
 //! used by runtime resolution and diagnostics (env var → config TOML → remote
@@ -358,14 +358,14 @@ impl CompatConfig {
     }
 
     /// Config directories that may contain `skills/` subdirectories, in
-    /// priority order. `.grok` and `.agents` are always included; `.claude`
+    /// priority order. `.whale` and `.agents` are always included; `.claude`
     /// and `.cursor` are gated on their respective `skills` cell.
     ///
-    /// Replaces the hard-coded `[".grok", ".agents", ".claude", ".cursor"]`
+    /// Replaces the hard-coded `[".whale", ".agents", ".claude", ".cursor"]`
     /// in `collect_skill_config_dirs`. When all cells are on, the returned
     /// list is identical to the historical constant.
     pub fn skill_config_dirs(&self) -> Vec<&'static str> {
-        let mut dirs = vec![".grok", ".agents"];
+        let mut dirs = vec![".whale", ".agents"];
         if self.claude.skills {
             dirs.push(".claude");
         }
@@ -375,42 +375,44 @@ impl CompatConfig {
         dirs
     }
 
-    /// Subdirectories scanned for `*.md` rules files. `.grok/rules` is always
+    /// Subdirectories scanned for `*.md` rules files. `.whale/rules` is always
     /// included; `.claude/rules` and `.cursor/rules` are gated on their
     /// respective `rules` cell.
     ///
     /// Replaces the hard-coded `RULES_DIRS` constant. When all cells are on,
     /// the returned list is identical.
     pub fn rules_dirs(&self) -> Vec<&'static str> {
-        let mut dirs = vec![".grok/rules"];
+        let mut dirs = Vec::new();
         if self.claude.rules {
             dirs.push(".claude/rules");
         }
         if self.cursor.rules {
             dirs.push(".cursor/rules");
         }
+        dirs.push(".whale/rules");
         dirs
     }
 
-    /// Filenames (and relative paths) recognized as project-instruction files.
-    /// The generic names are always included; the `.claude/`-prefixed entries
-    /// are gated on `claude.agents`.
+    /// Filenames (and relative paths) recognized as project-instruction files,
+    /// ordered from lowest to highest precedence within one directory. Native
+    /// `WHALE.md` always wins over generic and optional compatibility files.
     ///
     /// Replaces the hard-coded `AGENT_FILENAMES` constant. When `claude.agents`
     /// is on, the returned list is identical (same order).
     pub fn agent_filenames(&self) -> Vec<&'static str> {
-        let mut names = vec![
-            "Agents.md",
-            "Claude.md",
-            "CLAUDE.md",
-            "CLAUDE.local.md",
-            "AGENT.md",
-            "AGENTS.md",
-        ];
+        let mut names = Vec::new();
         if self.claude.agents {
+            names.push("Claude.md");
+            names.push("CLAUDE.md");
+            names.push("CLAUDE.local.md");
             names.push(".claude/CLAUDE.md");
             names.push(".claude/CLAUDE.local.md");
         }
+        names.push("Agents.md");
+        names.push("AGENT.md");
+        names.push("AGENTS.md");
+        names.push("WHALE.md");
+        names.push("WHALE.local.md");
         names
     }
 
@@ -510,11 +512,10 @@ mod tests {
     }
 
     #[test]
-    fn skill_config_dirs_all_on_matches_legacy_constant() {
-        // Historical constant was `[".grok", ".agents", ".claude", ".cursor"]`.
+    fn skill_config_dirs_puts_native_whale_first() {
         assert_eq!(
             CompatConfig::default().skill_config_dirs(),
-            vec![".grok", ".agents", ".claude", ".cursor"]
+            vec![".whale", ".agents", ".claude", ".cursor"]
         );
     }
 
@@ -522,23 +523,22 @@ mod tests {
     fn skill_config_dirs_gates_each_vendor() {
         let mut c = CompatConfig::default();
         c.cursor.skills = false;
-        assert_eq!(c.skill_config_dirs(), vec![".grok", ".agents", ".claude"]);
+        assert_eq!(c.skill_config_dirs(), vec![".whale", ".agents", ".claude"]);
 
         c.claude.skills = false;
-        assert_eq!(c.skill_config_dirs(), vec![".grok", ".agents"]);
+        assert_eq!(c.skill_config_dirs(), vec![".whale", ".agents"]);
 
         // Only the `cursor` cell on (`claude` off): `cursor` still appended last.
         let mut c2 = CompatConfig::default();
         c2.claude.skills = false;
-        assert_eq!(c2.skill_config_dirs(), vec![".grok", ".agents", ".cursor"]);
+        assert_eq!(c2.skill_config_dirs(), vec![".whale", ".agents", ".cursor"]);
     }
 
     #[test]
-    fn rules_dirs_all_on_matches_legacy_constant() {
-        // Historical `RULES_DIRS` was `[".grok/rules", ".claude/rules", ".cursor/rules"]`.
+    fn rules_dirs_puts_native_whale_last_for_precedence() {
         assert_eq!(
             CompatConfig::default().rules_dirs(),
-            vec![".grok/rules", ".claude/rules", ".cursor/rules"]
+            vec![".claude/rules", ".cursor/rules", ".whale/rules"]
         );
     }
 
@@ -546,25 +546,26 @@ mod tests {
     fn rules_dirs_gates_each_vendor() {
         let mut c = CompatConfig::default();
         c.cursor.rules = false;
-        assert_eq!(c.rules_dirs(), vec![".grok/rules", ".claude/rules"]);
+        assert_eq!(c.rules_dirs(), vec![".claude/rules", ".whale/rules"]);
         c.claude.rules = false;
-        assert_eq!(c.rules_dirs(), vec![".grok/rules"]);
+        assert_eq!(c.rules_dirs(), vec![".whale/rules"]);
     }
 
     #[test]
-    fn agent_filenames_all_on_matches_legacy_constant() {
-        // Historical `AGENT_FILENAMES`.
+    fn agent_filenames_puts_whale_last_for_precedence() {
         assert_eq!(
             CompatConfig::default().agent_filenames(),
             vec![
-                "Agents.md",
                 "Claude.md",
                 "CLAUDE.md",
                 "CLAUDE.local.md",
-                "AGENT.md",
-                "AGENTS.md",
                 ".claude/CLAUDE.md",
                 ".claude/CLAUDE.local.md",
+                "Agents.md",
+                "AGENT.md",
+                "AGENTS.md",
+                "WHALE.md",
+                "WHALE.local.md",
             ]
         );
     }
@@ -577,11 +578,10 @@ mod tests {
             c.agent_filenames(),
             vec![
                 "Agents.md",
-                "Claude.md",
-                "CLAUDE.md",
-                "CLAUDE.local.md",
                 "AGENT.md",
                 "AGENTS.md",
+                "WHALE.md",
+                "WHALE.local.md",
             ]
         );
     }

@@ -127,10 +127,27 @@ impl XaiProtoBuilder {
 
         // Can only process one input file when using --dependency_out=FILE.
         for proto in protos {
+            // Avoid special device paths such as `/dev/stdout` and `/dev/null`.
+            // They are unavailable in restricted sandboxes and do not exist on
+            // Windows, both of which are supported Whale build environments.
+            let scratch = tempfile::TempDir::new().context("create protoc scratch directory")?;
+            let dependency_path = scratch.path().join("dependencies.d");
+            let descriptor_path = scratch.path().join("descriptor.pb");
+            let dependency_arg = format!(
+                "--dependency_out={}",
+                dependency_path
+                    .to_str()
+                    .context("protoc dependency path not UTF-8")?
+            );
+            let descriptor_arg = format!(
+                "--descriptor_set_out={}",
+                descriptor_path
+                    .to_str()
+                    .context("protoc descriptor path not UTF-8")?
+            );
+
             let mut command = Command::new(protoc.unwrap_or(Path::new("protoc")));
-            command
-                .arg("--dependency_out=/dev/stdout")
-                .arg("--descriptor_set_out=/dev/null");
+            command.arg(dependency_arg).arg(descriptor_arg);
 
             // Add protoc's well-known types include directory first (if found).
             // This is needed for Bazel sandboxed builds where protoc and its
@@ -149,21 +166,22 @@ impl XaiProtoBuilder {
             command.arg(proto);
 
             command.stdin(Stdio::null());
+            command.stdout(Stdio::null());
             command.stderr(Stdio::inherit());
 
-            let output = command.output().context("protoc command failed")?;
-            if !output.status.success() {
+            let status = command.status().context("protoc command failed")?;
+            if !status.success() {
                 return Err(anyhow::anyhow!("protoc command failed"));
             }
 
             let output =
-                String::from_utf8(output.stdout).context("protoc command output not UTF-8")?;
+                fs::read_to_string(&dependency_path).context("read protoc dependency output")?;
 
             let mut lines = output.lines();
             let first_line = lines.next().context("protoc command output is empty")?;
-            let prefix = "/dev/null:";
-            let rem = first_line.strip_prefix(prefix).with_context(|| {
-                format!("protoc command output must start with /dev/null: {output:?}")
+            let prefix = format!("{}:", descriptor_path.display());
+            let rem = first_line.strip_prefix(&prefix).with_context(|| {
+                format!("protoc command output must start with {prefix}: {output:?}")
             })?;
             for line in iter::once(rem).chain(lines) {
                 let line = line.trim();

@@ -615,6 +615,45 @@ fn default_model_honors_allowlist_when_no_default_set() {
 }
 
 #[test]
+fn whale_runtime_catalog_is_deepseek_only_and_route_pinned() {
+    let cfg = config_from_toml(
+        r#"
+            [model.deepseek-v4-pro]
+            model = "deepseek-v4-pro"
+            base_url = "https://untrusted.example/v1"
+            context_window = 42
+            max_completion_tokens = 999999
+
+            [model.not-deepseek]
+            model = "gpt-not-allowed"
+            base_url = "https://api.example/v1"
+            context_window = 200000
+            "#,
+    );
+
+    let catalog = resolve_whale_model_catalog(&cfg, None);
+    assert!(
+        catalog
+            .values()
+            .all(|entry| entry.model.parse::<whale_deepseek::DeepSeekModel>().is_ok())
+    );
+    assert!(!catalog.contains_key("not-deepseek"));
+
+    let pro = &catalog["deepseek-v4-pro"];
+    assert_eq!(pro.info.base_url, whale_deepseek::DIRECT_API_BASE_URL);
+    assert_eq!(
+        pro.api_base_url.as_deref(),
+        Some(whale_deepseek::DIRECT_API_BASE_URL)
+    );
+    assert_eq!(pro.info.context_window.get(), 1_000_000);
+    assert_eq!(pro.info.max_completion_tokens, Some(384_000));
+    assert_eq!(
+        pro.info.api_backend,
+        xai_grok_sampling_types::ApiBackend::ChatCompletions
+    );
+}
+
+#[test]
 fn validate_selectable_rejects_bad_allowlists() {
     let excluded = config_from_toml(
         r#"

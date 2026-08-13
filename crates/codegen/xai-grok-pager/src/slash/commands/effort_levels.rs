@@ -1,15 +1,13 @@
-//! Shared reasoning-effort dropdown levels for `/model` and `/effort`.
+//! Shared reasoning-effort dropdown levels for `/model` and `/thinking`.
 
 use xai_grok_shell::sampling::types::{ReasoningEffort, ReasoningEffortOption};
 
 use crate::slash::command::ArgItem;
 
-/// Effort levels in the built-in fallback menu (strongest first). `none`/`minimal`
-/// are still accepted by `ReasoningEffort::from_str` for power users.
+/// DeepSeek-native effort levels in the built-in fallback menu (strongest first).
 pub(crate) const EFFORT_LEVELS: &[ReasoningEffort] = &[
-    ReasoningEffort::Xhigh,
+    ReasoningEffort::Max,
     ReasoningEffort::High,
-    ReasoningEffort::Medium,
     ReasoningEffort::Low,
 ];
 
@@ -46,7 +44,7 @@ pub(crate) fn legacy_effort_options() -> Vec<ReasoningEffortOption> {
 ///
 /// - `mark_active` + `current_effort` mark the current session effort with `(active)`.
 /// - `insert_text_for` controls what is inserted on select:
-///   - `/effort`: the option id (`"deep"`)
+///   - `/thinking`: the option id (`"deep"`)
 ///   - `/model` chained phase: `"ModelName deep"`
 ///
 /// `match_text` gets an `a `/`b `/…` sort prefix so the matcher's alphabetical

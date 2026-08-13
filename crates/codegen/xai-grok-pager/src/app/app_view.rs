@@ -641,7 +641,7 @@ pub struct AppView {
     pub scroll_state: MouseScrollState,
     /// Scroll config derived from terminal detection.
     pub scroll_config: ScrollConfig,
-    /// Current appearance config (hot-reloadable from ~/.grok/pager.toml).
+    /// Current appearance config (hot-reloadable from ~/.whale/pager.toml).
     /// Stored here so new agents inherit the current config.
     pub appearance: AppearanceConfig,
     /// Notification service (terminal bell, OSC sequences, title updates).
@@ -1189,7 +1189,7 @@ pub struct AppView {
     pub dashboard_return: Option<DashboardReturn>,
     /// Persisted dashboard configuration (pinned rows, reorderings,
     /// grouping). Loaded once on startup from
-    /// `~/.grok/config.toml`. `None` when the file/section is absent
+    /// `~/.whale/config.toml`. `None` when the file/section is absent
     /// or contained malformed data — falls back to in-memory defaults.
     pub dashboard_persisted: Option<crate::views::dashboard::PersistedDashboard>,
     /// Per-platform key event normalizer.
@@ -1428,7 +1428,7 @@ impl AppView {
             next_agent_id: 0,
             models,
             registry: ActionRegistry::defaults(),
-            settings_registry: Arc::new(crate::settings::SettingsRegistry::defaults()),
+            settings_registry: Arc::new(crate::settings::SettingsRegistry::whale_defaults()),
             current_ui: xai_grok_shell::agent::config::UiConfig::default(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             cwd_has_git_ancestor: std::env::current_dir()
@@ -1608,7 +1608,7 @@ impl AppView {
             show_resolved_model: true,
             sharing_enabled: false,
             plugin_cta_enabled: false,
-            usage_visible: true,
+            usage_visible: false,
             has_external_auth_provider: false,
             tier_restricted_commands: Vec::new(),
             leader_mode: false,
@@ -6148,7 +6148,7 @@ pub(crate) mod tests {
             show_resolved_model: true,
             sharing_enabled: false,
             plugin_cta_enabled: false,
-            usage_visible: true,
+            usage_visible: false,
             has_external_auth_provider: false,
             tier_restricted_commands: Vec::new(),
             leader_mode: true,

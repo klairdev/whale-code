@@ -120,7 +120,11 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             }
             // A session at capacity must not block other sessions' spawns.
             let running = self.session_running_count(&queued.request.parent_session_id);
-            if self.admission.has_capacity(running) {
+            let max_concurrent = self.effective_max_concurrent(&queued.request.parent_session_id);
+            if self
+                .admission
+                .has_capacity_with_limit(running, max_concurrent)
+            {
                 let QueuedSpawn {
                     request,
                     queued_at,

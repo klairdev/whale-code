@@ -74,12 +74,18 @@ pub(super) fn credit_limit_upsell_mode(
 pub(crate) fn is_credit_limit_error(http_status: Option<u16>, message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     let legacy = m.contains("run out of credits");
+    let inherited_xai_pool =
+        m.contains("grok build") || m.contains("supergrok") || m.contains("coding credit");
     match http_status {
-        Some(402) => true,
+        // A DeepSeek 402 is an ordinary provider error and must never open an
+        // inherited xAI billing surface or contact an xAI billing endpoint.
+        Some(402) => inherited_xai_pool,
         Some(403) if legacy => true,
         // Retry notifications embed "status 402" / "status 403" in the body
         // without a separate status field.
-        None | Some(_) => m.contains("status 402") || (m.contains("status 403") && legacy),
+        None | Some(_) => {
+            (m.contains("status 402") && inherited_xai_pool) || (m.contains("status 403") && legacy)
+        }
     }
 }
 

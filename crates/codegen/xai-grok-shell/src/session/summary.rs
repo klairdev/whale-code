@@ -7,7 +7,7 @@
 
 use crate::extensions::notification::{SessionNotification, SessionUpdate as XaiSessionUpdate};
 use crate::sampling::Client as OaiCompatClient;
-use crate::session::helpers::session_summary::generate_session_summary;
+use crate::session::helpers::session_summary::title_fallback_from_user_text;
 use crate::session::info::Info;
 use crate::session::persistence::PersistenceMsg;
 use agent_client_protocol as acp;
@@ -24,7 +24,9 @@ enum State {
 
 /// Dependencies for session title generation and fan-out.
 pub(crate) struct SummaryConfig {
+    #[allow(dead_code)]
     pub(crate) sampling_client: OaiCompatClient,
+    #[allow(dead_code)]
     pub(crate) model: String,
     /// Channel back to the persistence actor for sequential storage writes.
     /// Weak: a strong sender here would keep the actor's own channel and task alive.
@@ -50,10 +52,11 @@ impl SummaryGenerator {
         }
     }
 
-    /// Generate a session summary from the first content chunk.
+    /// Generate a session title from the first content chunk.
     ///
     /// - **Idle**: checks disk for an existing summary, spawns a background
-    ///   task for LLM title generation so the persistence actor is not blocked.
+    ///   deterministic local title write. Whale deliberately avoids spending a
+    ///   second model request on metadata for every new coding session.
     ///   Empty content is skipped (stays Idle) so the next chunk can retry.
     /// - **Done**: no-op.
     pub(crate) fn update(&mut self, content: String) {
@@ -70,34 +73,18 @@ impl SummaryGenerator {
                 // don't spawn duplicate title generation tasks.
                 self.state = State::Done;
 
-                let sampling_client = self.config.sampling_client.clone();
-                let model = self.config.model.clone();
                 let persistence_tx = self.config.persistence_tx.clone();
+                let title = title_fallback_from_user_text(&content);
 
-                // Spawn title generation as a background task so the
-                // persistence actor can continue processing messages
-                // (updates, flushes) without waiting for the LLM call.
-                tokio::spawn(async move {
-                    let mut title =
-                        generate_session_summary(content.clone(), sampling_client, &model).await;
-                    if title.trim().is_empty() {
-                        title =
-                            crate::session::helpers::session_summary::title_fallback_from_user_text(
-                                &content,
-                            );
+                // Route through the persistence channel so title ordering and
+                // manual `/rename` precedence stay identical to the previous
+                // asynchronous implementation.
+                match persistence_tx.upgrade() {
+                    Some(tx) => {
+                        let _ = tx.send(PersistenceMsg::GeneratedTitle(title));
                     }
-
-                    // Route the result through the persistence channel. The
-                    // actor persists it (only if the session has no title yet)
-                    // and notifies the client there, so a title rejected for
-                    // racing a manual `/rename` never reaches the client.
-                    match persistence_tx.upgrade() {
-                        Some(tx) => {
-                            let _ = tx.send(PersistenceMsg::GeneratedTitle(title));
-                        }
-                        None => tracing::debug!("session closed before its title was generated"),
-                    }
-                });
+                    None => tracing::debug!("session closed before its title was generated"),
+                }
             }
         }
     }

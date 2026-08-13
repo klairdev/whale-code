@@ -1,10 +1,10 @@
-//! AGENTS.md / Claude.md / rules directory discovery and loading.
+//! WHALE.md / AGENTS.md / compatibility rules discovery and loading.
 //!
-//! Searches from cwd to repo root, plus `~/.grok/`. Also discovers
-//! `*.md` files in rules directories: vendor-prefixed `.grok/rules/`,
+//! Searches from cwd to repo root, plus `~/.whale/`. Also discovers
+//! `*.md` files in rules directories: native `.whale/rules/`,
 //! `.claude/rules/`, and `.cursor/rules/` in project directories, and a
 //! plain `rules/` directly under the vendor-qualified home-scope roots
-//! (`~/.grok/rules/`, `~/.claude/rules/`, `~/.cursor/rules/`).
+//! (`~/.whale/rules/`, `~/.claude/rules/`, `~/.cursor/rules/`).
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ use xai_grok_tools::types::compat::CompatConfig;
 /// Represents an agent config file with its path and content.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentConfigFile {
-    /// The filename (e.g., "AGENTS.md", "Claude.md")
+    /// The filename (e.g., "WHALE.md", "AGENTS.md")
     pub file_name: String,
     /// The full absolute path to the config file
     pub file_path: String,
@@ -38,7 +38,7 @@ fn find_agent_files(dir: &Path, filenames: &[&str]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Find `*.md` files in `.grok/rules/`, `.claude/rules/`, and `.cursor/rules/`,
+/// Find `*.md` files in `.whale/rules/`, `.claude/rules/`, and `.cursor/rules/`,
 /// sorted alphabetically. `rules_subdirs` is the (compat-gated) list, precomputed
 /// once by the caller so the walk doesn't re-allocate it per directory.
 fn find_rules_files(dir: &Path, rules_subdirs: &[&str]) -> Vec<PathBuf> {
@@ -141,7 +141,7 @@ fn add_discovered_candidate(
     });
 }
 
-/// Read Agents.md from ~/.grok/, git repo root, and session cwd.
+/// Read Whale and compatible project instructions from ~/.whale/, git repo root, and session cwd.
 /// Returns a list of AgentConfigFile with their file names, full paths, and contents.
 ///
 /// `compat` gates which vendor (`.claude`/`.cursor`) surfaces are scanned for
@@ -296,7 +296,7 @@ async fn read_agents_config_with_roots(
                 .path
                 .file_name()
                 .and_then(|file_name| file_name.to_str())
-                .unwrap_or("AGENTS.md")
+                .unwrap_or("WHALE.md")
                 .to_string();
             Some(AgentConfigFile {
                 file_name,
@@ -341,7 +341,7 @@ fn render_agents_md(configs: &[AgentConfigFile]) -> Option<String> {
     let mut section = String::new();
     section.push_str(LEGACY_AGENTS_MD_REMINDER_PREFIX);
     section.push_str(
-        " (ordered from repo root to current directory - deeper files take precedence on conflicts):\n",
+        " (ordered from repo root to current directory; deeper files take precedence. Within one directory, WHALE.md overrides AGENTS.md, which overrides optional compatibility files):\n",
     );
 
     for config in configs {
@@ -353,7 +353,7 @@ fn render_agents_md(configs: &[AgentConfigFile]) -> Option<String> {
         section.push('\n');
     }
 
-    section.push_str("\nFollow these instructions exactly. When working in subdirectories not listed above, check for additional project instruction files (AGENTS.md, Claude.md, etc.).");
+    section.push_str("\nFollow these instructions exactly. When working in subdirectories not listed above, check for additional project instruction files (WHALE.md first, then AGENTS.md, then enabled compatibility files).");
     section.push_str("\n</system-reminder>");
 
     Some(section)
@@ -385,6 +385,28 @@ mod tests {
                 .iter()
                 .any(|f| f.to_string_lossy().contains("AGENTS.md")
                     || f.to_string_lossy().contains("Agents.md"))
+        );
+    }
+
+    #[test]
+    fn native_whale_instructions_are_discovered_last_within_a_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("CLAUDE.md"), "compat").unwrap();
+        fs::write(tmp.path().join("AGENTS.md"), "generic").unwrap();
+        fs::write(tmp.path().join("WHALE.md"), "native").unwrap();
+
+        let files = find_agent_files(tmp.path(), &CompatConfig::default().agent_filenames());
+        let names = files
+            .iter()
+            .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+            .collect::<Vec<_>>();
+
+        let compat = names.iter().position(|name| *name == "CLAUDE.md").unwrap();
+        let generic = names.iter().position(|name| *name == "AGENTS.md").unwrap();
+        let native = names.iter().position(|name| *name == "WHALE.md").unwrap();
+        assert!(
+            compat < generic && generic < native,
+            "unexpected precedence: {names:?}"
         );
     }
 
@@ -616,7 +638,7 @@ mod tests {
         fs::create_dir_all(grok_home.join("rules")).unwrap();
         fs::create_dir_all(home.join(".claude/rules")).unwrap();
         fs::create_dir_all(home.join(".cursor/rules")).unwrap();
-        fs::create_dir_all(repo.join(".grok/rules")).unwrap();
+        fs::create_dir_all(repo.join(".whale/rules")).unwrap();
         fs::create_dir_all(repo.join(".claude/rules")).unwrap();
         fs::create_dir_all(repo.join(".cursor/rules")).unwrap();
         init_git_repo(&repo);
@@ -627,14 +649,14 @@ mod tests {
             (home.join(".claude/rules/a.md"), "claude-a"),
             (home.join(".cursor/rules/a.md"), "cursor-a"),
             (repo.join("AGENTS.md"), "repo-named"),
-            (repo.join(".grok/rules/a.md"), "repo-grok"),
+            (repo.join(".whale/rules/a.md"), "repo-grok"),
             (repo.join(".claude/rules/a.md"), "repo-claude"),
             (repo.join(".cursor/rules/a.md"), "repo-cursor"),
         ] {
             fs::write(path, content).unwrap();
         }
         for path in [
-            grok_home.join(".grok/rules/doubled.md"),
+            grok_home.join(".whale/rules/doubled.md"),
             home.join(".claude/.claude/rules/doubled.md"),
             home.join(".cursor/.cursor/rules/doubled.md"),
         ] {
@@ -662,9 +684,9 @@ mod tests {
                 "claude-a",
                 "cursor-a",
                 "repo-named",
-                "repo-grok",
                 "repo-claude",
                 "repo-cursor",
+                "repo-grok",
             ]
         );
         assert!(
@@ -744,12 +766,16 @@ mod tests {
         let repo = tmp.path().join("repo");
         let nested = repo.join("nested");
         fs::create_dir_all(nested.join("rules")).unwrap();
-        fs::create_dir_all(nested.join(".grok/rules")).unwrap();
+        fs::create_dir_all(nested.join(".whale/rules")).unwrap();
         init_git_repo(&repo);
         fs::write(nested.join("rules/home.md"), "nested-home-rule").unwrap();
         fs::write(repo.join("AGENTS.md"), "repo-named").unwrap();
         fs::write(nested.join("AGENTS.md"), "nested-named").unwrap();
-        fs::write(nested.join(".grok/rules/project.md"), "nested-project-rule").unwrap();
+        fs::write(
+            nested.join(".whale/rules/project.md"),
+            "nested-project-rule",
+        )
+        .unwrap();
 
         let configs = read_agents_config_with_roots(
             nested.to_str().unwrap(),
@@ -778,14 +804,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path().join("repo");
         fs::create_dir_all(repo.join("rules")).unwrap();
-        fs::create_dir_all(repo.join(".grok/rules")).unwrap();
+        fs::create_dir_all(repo.join(".whale/rules")).unwrap();
         fs::create_dir_all(repo.join(".claude/rules")).unwrap();
         init_git_repo(&repo);
         fs::write(repo.join("rules/home.md"), "home-rule").unwrap();
-        fs::write(repo.join(".grok/rules/project.md"), "project-grok-rule").unwrap();
+        fs::write(repo.join(".whale/rules/project.md"), "project-grok-rule").unwrap();
         fs::write(repo.join(".claude/rules/project.md"), "project-claude-rule").unwrap();
-        fs::create_dir_all(repo.join(".grok/.grok/rules")).unwrap();
-        fs::write(repo.join(".grok/.grok/rules/doubled.md"), "doubled").unwrap();
+        fs::create_dir_all(repo.join(".whale/.whale/rules")).unwrap();
+        fs::write(repo.join(".whale/.whale/rules/doubled.md"), "doubled").unwrap();
 
         let configs = read_agents_config_with_roots(
             repo.to_str().unwrap(),
@@ -881,7 +907,7 @@ mod tests {
         fs::create_dir_all(grok_home.join("rules")).unwrap();
         fs::create_dir_all(home.join(".claude/rules")).unwrap();
         fs::create_dir_all(home.join(".cursor/rules")).unwrap();
-        fs::create_dir_all(repo.join(".grok/rules")).unwrap();
+        fs::create_dir_all(repo.join(".whale/rules")).unwrap();
         fs::create_dir_all(repo.join(".claude/rules")).unwrap();
         fs::create_dir_all(repo.join(".cursor/rules")).unwrap();
         init_git_repo(&repo);
@@ -891,7 +917,7 @@ mod tests {
             (grok_home.join("rules/global.md"), "custom-home-body"),
             (home.join(".claude/rules/global.md"), "claude-body"),
             (home.join(".cursor/rules/global.md"), "cursor-body"),
-            (repo.join(".grok/rules/project.md"), "grok-project-body"),
+            (repo.join(".whale/rules/project.md"), "grok-project-body"),
             (repo.join(".claude/rules/project.md"), "claude-project-body"),
             (repo.join(".cursor/rules/project.md"), "cursor-project-body"),
         ] {

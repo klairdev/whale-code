@@ -89,7 +89,7 @@ pub fn load_from_disk() -> std::io::Result<toml::Value> {
     load_user_config_layer(user_grok_home().as_deref(), USER_CONFIG_FILENAME)
 }
 
-/// User config filename (`$GROK_HOME/config.toml`), shared by the loaders here.
+/// User config filename (`$WHALE_HOME/config.toml`), shared by the loaders here.
 pub const USER_CONFIG_FILENAME: &str = "config.toml";
 
 /// Managed config filename, shared by the loaders in this module.
@@ -104,8 +104,8 @@ pub fn load_managed_config() -> std::io::Result<toml::Value> {
 
 /// Load a user-tier config layer from `<home>/<filename>`. With no resolvable
 /// user home, returns an empty table rather than reading a cwd-relative
-/// `.grok/<filename>` (the cwd-fallback would silently promote an untrusted
-/// project `.grok` to the user tier).
+/// `.whale/<filename>` (the cwd-fallback would silently promote an untrusted
+/// project `.whale` to the user tier).
 fn load_user_config_layer(home: Option<&Path>, filename: &str) -> std::io::Result<toml::Value> {
     match home {
         Some(g) => load_config_file(&g.join(filename)),
@@ -174,11 +174,11 @@ pub fn managed_config_layers_at(
 pub enum HookProvenance {
     /// `/etc/grok/managed_config.toml`.
     SystemManaged,
-    /// `$GROK_HOME/managed_config.toml` (server-synced).
+    /// `$WHALE_HOME/managed_config.toml` (server-synced).
     Managed,
     /// `requirements.toml` (user or system tier).
     Requirements,
-    /// `$GROK_HOME/config.toml`.
+    /// `$WHALE_HOME/config.toml`.
     User,
     /// A JSON hook file (the hooks directory, a vendor settings file, or a
     /// configured hooks path).
@@ -610,12 +610,12 @@ pub struct CampaignsState {
     pub dismissed_ids: Vec<String>,
 }
 
-/// Path to `$GROK_HOME/campaigns_state.json` under `home`.
+/// Path to `$WHALE_HOME/campaigns_state.json` under `home`.
 pub fn campaigns_state_path(home: &std::path::Path) -> std::path::PathBuf {
     home.join(CAMPAIGNS_STATE_FILE)
 }
 
-/// Fail-open dismissed ids from `$GROK_HOME/campaigns_state.json`.
+/// Fail-open dismissed ids from `$WHALE_HOME/campaigns_state.json`.
 pub fn load_dismissed_ids_from_home() -> std::collections::HashSet<String> {
     let Some(home) = crate::user_grok_home() else {
         return std::collections::HashSet::new();

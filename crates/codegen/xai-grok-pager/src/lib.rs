@@ -1,4 +1,4 @@
-//! xai-grok-pager — Grok Build TUI.
+//! Whale Code's terminal user interface.
 //!
 //! A clean-room implementation built on the v3 pager rendering engine.
 

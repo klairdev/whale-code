@@ -216,6 +216,15 @@ fn harness_with_options(
     wait_after_cancel: bool,
     config: CoordinatorConfig,
 ) -> Harness {
+    harness_with_options_and_provider(wait_before_start, wait_after_cancel, config, None)
+}
+
+fn harness_with_options_and_provider(
+    wait_before_start: bool,
+    wait_after_cancel: bool,
+    config: CoordinatorConfig,
+    provider: Option<SessionSubagentLimitProvider>,
+) -> Harness {
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (start, _) = tokio::sync::broadcast::channel(4);
     let (finish, _) = tokio::sync::broadcast::channel(4);
@@ -223,23 +232,25 @@ fn harness_with_options(
     let (request_tx, requests) = mpsc::unbounded_channel();
     let (started_tx, started) = mpsc::unbounded_channel();
     let (queue_wait_tx, queue_waits) = mpsc::unbounded_channel();
-    let actor = tokio::spawn(
-        SubagentCoordinator::new(
-            command_rx,
-            TestRunner {
-                wait_before_start,
-                wait_after_cancel,
-                start: start.clone(),
-                finish: finish.clone(),
-                completions: completion_tx,
-                requests: request_tx,
-                started: started_tx,
-                queue_waits: queue_wait_tx,
-            },
-            config,
-        )
-        .run(),
+    let coordinator = SubagentCoordinator::new(
+        command_rx,
+        TestRunner {
+            wait_before_start,
+            wait_after_cancel,
+            start: start.clone(),
+            finish: finish.clone(),
+            completions: completion_tx,
+            requests: request_tx,
+            started: started_tx,
+            queue_waits: queue_wait_tx,
+        },
+        config,
     );
+    let coordinator = match provider {
+        Some(provider) => coordinator.with_session_limit_provider(provider),
+        None => coordinator,
+    };
+    let actor = tokio::spawn(coordinator.run());
     Harness {
         // Unbound by default so tests can set request.parent_session_id
         // freely (e.g. nested reparent). ParentSession APIs must use
@@ -1990,6 +2001,142 @@ async fn a_rejected_spawn_notice_excludes_itself_from_queue_depth() {
         "a rejected spawn never enters the queue"
     );
 
+    let _ = harness.finish.send(());
+    assert!(held.await.expect("join").expect("round-trips").success);
+    harness.actor.abort();
+}
+
+#[tokio::test]
+async fn total_limit_is_monotonic_after_children_complete() {
+    let (notice_tx, mut notices) = mpsc::unbounded_channel();
+    let mut harness = harness_with_config(
+        false,
+        CoordinatorConfig {
+            max_total_children_per_session: Some(2),
+            limit_sink: Some(std::sync::Arc::new(move |notice| {
+                let _ = notice_tx.send(notice);
+            })),
+            ..limited(2, LimitBehavior::Queue)
+        },
+    );
+
+    for id in ["first", "second"] {
+        let spawn = tokio::spawn({
+            let backend = harness.backend.clone();
+            async move { backend.spawn(request(id, true)).await }
+        });
+        harness.requests.recv().await.expect("child started");
+        let _ = harness.finish.send(());
+        assert!(spawn.await.expect("join").expect("round-trips").success);
+    }
+
+    let rejected = harness
+        .backend
+        .spawn(request("third", true))
+        .await
+        .expect("spawn round-trips");
+    assert!(!rejected.success);
+    assert!(
+        rejected
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Total subagent limit reached")
+    );
+    let notice = notices.recv().await.expect("total-limit notice");
+    assert_eq!(
+        notice.decision,
+        SubagentLimitDecision::RejectedAtTotalLimit { limit: 2 }
+    );
+    assert_eq!((notice.running, notice.queue_depth), (0, 0));
+    harness.actor.abort();
+}
+
+#[tokio::test]
+async fn live_session_total_limit_narrows_the_launch_ceiling() {
+    let provider: SessionSubagentLimitProvider = std::sync::Arc::new(|session_id| {
+        (session_id == "parent").then_some(SessionSubagentLimits {
+            max_concurrent: 99,
+            max_total: Some(1),
+        })
+    });
+    let mut harness = harness_with_options_and_provider(
+        false,
+        false,
+        CoordinatorConfig {
+            max_total_children_per_session: Some(3),
+            ..limited(2, LimitBehavior::Fail)
+        },
+        Some(provider),
+    );
+
+    let first = tokio::spawn({
+        let backend = harness.backend.clone();
+        async move { backend.spawn(request("first-live", true)).await }
+    });
+    harness.requests.recv().await.expect("first child started");
+    let _ = harness.finish.send(());
+    assert!(first.await.expect("join").expect("round-trips").success);
+
+    let second = harness
+        .backend
+        .spawn(request("second-live", true))
+        .await
+        .expect("spawn round-trips");
+    assert!(!second.success);
+    assert!(
+        second
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("accepted 1 child runs"),
+        "the live total must narrow the immutable launch ceiling"
+    );
+    assert_eq!(
+        harness.actor.is_finished(),
+        false,
+        "coordinator remains healthy after the rejection"
+    );
+    harness.actor.abort();
+}
+
+#[tokio::test]
+async fn live_session_concurrency_cannot_raise_the_launch_ceiling() {
+    let provider: SessionSubagentLimitProvider = std::sync::Arc::new(|session_id| {
+        (session_id == "parent").then_some(SessionSubagentLimits {
+            max_concurrent: 99,
+            max_total: Some(3),
+        })
+    });
+    let mut harness = harness_with_options_and_provider(
+        false,
+        false,
+        CoordinatorConfig {
+            max_total_children_per_session: Some(3),
+            ..limited(1, LimitBehavior::Fail)
+        },
+        Some(provider),
+    );
+
+    let held = tokio::spawn({
+        let backend = harness.backend.clone();
+        async move { backend.spawn(request("held-live", true)).await }
+    });
+    harness.requests.recv().await.expect("first child started");
+    let rejected = harness
+        .backend
+        .spawn(request("raised-live", true))
+        .await
+        .expect("spawn round-trips");
+    assert!(!rejected.success);
+    assert!(
+        rejected
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("limit reached: 1"),
+        "a live override cannot raise the immutable launch ceiling"
+    );
     let _ = harness.finish.send(());
     assert!(held.await.expect("join").expect("round-trips").success);
     harness.actor.abort();

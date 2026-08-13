@@ -24,7 +24,7 @@ fn apply_fixture_env(cmd: &mut Command, home: &Path, grok_home: &Path, workspace
         .env(HOME_ENV, home.as_os_str())
         .env(GROK_HOME_ENV, grok_home.as_os_str())
         .env("HOME", home.as_os_str())
-        .env("GROK_HOME", grok_home.as_os_str());
+        .env("WHALE_HOME", grok_home.as_os_str());
 }
 
 /// Re-invoke this test binary as a subprocess driving `profile` over `targets`
@@ -265,7 +265,7 @@ fn subprocess_entry() {
     // SAFETY: isolated subprocess; set before sandbox/config first use.
     unsafe {
         std::env::set_var("HOME", &home);
-        std::env::set_var("GROK_HOME", &grok_home);
+        std::env::set_var("WHALE_HOME", &grok_home);
     }
 
     match scenario.as_str() {
@@ -684,7 +684,7 @@ fn fixture_homes(
     let grok = unique_temp_dir(&format!("{tag}-grok"));
     let workspace = unique_temp_dir(&format!("{tag}-ws"));
     // Empty global sandbox config under fixture GROK_HOME so generic tests do
-    // not inherit the developer/runner's ~/.grok/sandbox.toml.
+    // not inherit the developer/runner's ~/.whale/sandbox.toml.
     fs::write(grok.join("sandbox.toml"), "").expect("empty global sandbox.toml");
     (
         home.clone(),
@@ -720,9 +720,9 @@ fn run_deny_case(
         .map(|p| format!("\"{p}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    fs::create_dir_all(tmp.join(".grok")).expect("mkdir .grok");
+    fs::create_dir_all(tmp.join(".whale")).expect("mkdir .grok");
     fs::write(
-        tmp.join(".grok").join("sandbox.toml"),
+        tmp.join(".whale").join("sandbox.toml"),
         format!("[profiles.{profile}]\nextends = \"workspace\"\ndeny = [{deny_list}]\n"),
     )
     .expect("write sandbox.toml");

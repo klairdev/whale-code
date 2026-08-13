@@ -85,6 +85,9 @@ pub struct ChatCompletionRequest {
     pub search_parameters: Option<SearchParameters>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_format: Option<crate::rs::ResponseFormat>,
+    /// DeepSeek-native thinking toggle. Other protocols leave this absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<whale_deepseek::ThinkingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
 
@@ -126,6 +129,7 @@ impl ChatCompletionRequest {
             tool_choice: None,
             search_parameters: None,
             response_format: None,
+            thinking: None,
             reasoning_effort: None,
             x_grok_conv_id: None,
             x_grok_req_id: None,
@@ -152,6 +156,7 @@ impl ChatCompletionRequest {
             tool_choice: None,
             search_parameters: None,
             response_format: None,
+            thinking: None,
             reasoning_effort: None,
             x_grok_conv_id: None,
             x_grok_req_id: None,

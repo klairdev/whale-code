@@ -127,7 +127,7 @@ fn seed_fake_oauth_raw(
     opted_out: bool,
     team_fields: &str,
 ) {
-    let grok_home = content.home().join(".grok");
+    let grok_home = content.home().join(".whale");
     std::fs::create_dir_all(&grok_home).expect("create temp .grok");
     std::fs::write(
         grok_home.join("auth.json"),

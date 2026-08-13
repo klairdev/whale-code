@@ -7,40 +7,39 @@ use std::path::PathBuf;
 /// Top-level commands for the pager binary.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
-    /// Run Grok without the interactive UI
+    /// Initialize Whale project instructions and local configuration
+    Init(ProjectInitArgs),
+    /// Execute an engineering task autonomously
+    Run(MissionArgs),
+    /// Review code for correctness and maintainability
+    Review(ReviewArgs),
+    /// Audit architecture, security, reliability, and operability
+    Audit(ReviewArgs),
+    /// Execute a task with a bounded parallel pod
+    Swarm(MissionArgs),
+    /// Run Whale without the interactive UI
     Agent(Box<AgentArgs>),
-    /// Show the configuration Grok discovers for this directory
+    /// Show the configuration Whale discovers for this directory
     Inspect {
         /// Emit machine-readable JSON output.
         #[arg(long)]
         json: bool,
     },
-    /// Check terminal, clipboard, color, and input support without starting Grok
+    /// Check terminal, clipboard, color, and input support without starting Whale
     Doctor(crate::doctor_cmd::DoctorArgs),
-    /// Manage running leader processes
+    /// Internal coordinator process controls
+    #[command(hide = true)]
     Leader(LeaderMgmtArgs),
-    /// Sign out and clear cached credentials
+    /// Remove locally stored DeepSeek credentials
     Logout,
-    /// Sign in to Grok
+    /// Configure DeepSeek API authentication
     Login {
-        /// Ignored (kept for backwards compatibility). OAuth2 is now the only auth method.
-        #[arg(long, hide = true)]
+        #[arg(skip)]
         legacy: bool,
-        /// Use Grok OAuth via auth.x.ai.
-        #[arg(long = "oauth", alias = "oidc", conflicts_with_all = ["device_auth"])]
+        #[arg(skip)]
         oauth: bool,
-        /// Use device-code authentication for headless/remote environments.
-        #[arg(
-            long = "device-auth",
-            visible_alias = "device-code",
-            conflicts_with_all = ["oauth"]
-        )]
+        #[arg(skip)]
         device_auth: bool,
-        /// Authenticate for remote development environments (hidden).
-        ///
-        /// Field is always present so match arms stay feature-unification-safe
-        /// across Bazel/cargo graphs; clap only registers `--devbox` when
-        /// `devbox-login` is enabled (`arg(skip)` otherwise → always false).
         #[arg(skip)]
         devbox: bool,
     },
@@ -54,10 +53,11 @@ pub enum Command {
     Models,
     /// List, search, or restore sessions
     Sessions(crate::sessions_cmd::SessionsArgs),
-    /// Fetch and install managed configuration
+    /// Reserved for Whale-managed configuration
+    #[command(hide = true)]
     Setup {
         /// Print the fetched configuration as JSON instead of installing it;
-        /// writes nothing to ~/.grok.
+        /// writes nothing to ~/.whale.
         #[arg(long)]
         json: bool,
     },
@@ -78,17 +78,19 @@ clipboard (containers, SSH) and your terminal does not handle OSC 52 itself
 sync with your window size.
 
 Examples:
-  grok wrap docker exec -it my-container bash
-  grok wrap kubectl exec -it my-pod -- bash
+  whale wrap docker exec -it my-container bash
+  whale wrap kubectl exec -it my-pod -- bash
 
-See ~/.grok/README.md for more information.
+See ~/.whale/README.md for more information.
 ")]
     Wrap(WrapArgs),
     /// Export a session transcript as Markdown
     Export(crate::export_cmd::ExportArgs),
-    /// Export or upload session trace data
+    /// Reserved for local Whale diagnostics
+    #[command(hide = true)]
     Trace(crate::trace_cmd::TraceArgs),
-    /// Check for updates or install a specific version
+    /// Reserved for signed Whale releases
+    #[command(hide = true)]
     Update {
         /// Check for updates without installing.
         #[arg(long)]
@@ -135,7 +137,7 @@ See ~/.grok/README.md for more information.
     },
     /// Manage git worktrees
     Worktree(crate::worktree_cmd::WorktreeArgs),
-    /// Show what the grok home (~/.grok) uses on disk
+    /// Show what Whale home (~/.whale) uses on disk
     #[command(name = "du", visible_alias = "disk-usage")]
     DiskUsage(crate::disk_usage_cmd::DiskUsageArgs),
     /// Expose this workspace to the Computer Hub (via the leader).
@@ -148,9 +150,51 @@ See ~/.grok/README.md for more information.
     ///
     /// Centralised, agent-native overview of every session (top-level and
     /// subagents). Disabled when `[dashboard].enabled = false` in
-    /// `~/.grok/config.toml` or when the `GROK_AGENT_DASHBOARD=0` env
+    /// `~/.whale/config.toml` or when the `WHALE_AGENT_DASHBOARD=0` env
     /// var is set.
     Dashboard,
+}
+
+/// Arguments for `whale init`.
+#[derive(Debug, clap::Args, Clone, Default)]
+pub struct ProjectInitArgs {
+    /// Preview every file without writing it.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Replace Whale-owned starter files that already exist.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// Shared arguments for autonomous run and swarm missions.
+#[derive(Debug, clap::Args, Clone)]
+pub struct MissionArgs {
+    /// Task to complete. Multiple unquoted words are joined with spaces.
+    #[arg(value_name = "TASK", num_args = 1.., trailing_var_arg = true)]
+    pub task: Vec<String>,
+    /// Show the resolved DeepSeek model, topology, limits, and prompt without running it.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Open the live TUI instead of emitting a headless result.
+    #[arg(long)]
+    pub interactive: bool,
+}
+
+/// Arguments for review and audit missions.
+#[derive(Debug, clap::Args, Clone)]
+pub struct ReviewArgs {
+    /// Target or review instruction. Defaults to the current working tree.
+    #[arg(value_name = "TARGET", num_args = 0.., trailing_var_arg = true)]
+    pub target: Vec<String>,
+    /// Apply validated findings and verify the resulting changes.
+    #[arg(long)]
+    pub fix: bool,
+    /// Show the resolved DeepSeek model, topology, limits, and prompt without running it.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Open the live TUI instead of emitting a headless result.
+    #[arg(long)]
+    pub interactive: bool,
 }
 /// Arguments for the `wrap` subcommand: the command to run, then its args.
 #[derive(Debug, clap::Args, Clone)]
@@ -273,11 +317,12 @@ pub struct AgentArgs {
     /// Model ID to use
     #[arg(short = 'm', long = "model", value_name = "MODEL")]
     pub model: Option<String>,
-    /// Reasoning effort for reasoning models
+    /// Native DeepSeek thinking intensity (low, high, or max)
     #[clap(
-        long = "reasoning-effort",
-        visible_alias = "effort",
+        long = "thinking-effort",
+        visible_alias = "reasoning-effort",
         value_name = "EFFORT",
+        value_parser = ["low", "high", "max"],
         overrides_with = "reasoning_effort"
     )]
     pub reasoning_effort: Option<String>,
@@ -296,18 +341,18 @@ pub struct AgentArgs {
     /// Connect to a shared leader process instead of starting a new agent.
     /// Allows multiple clients to share one backend.
     /// Defaults to [cli] use_leader in config.toml.
-    #[arg(long, conflicts_with = "no_leader")]
+    #[arg(long, conflicts_with = "no_leader", hide = true)]
     pub leader: bool,
     /// Start a new agent even when config enables leader mode.
-    #[arg(long, conflicts_with = "leader")]
+    #[arg(long, conflicts_with = "leader", hide = true)]
     pub no_leader: bool,
     #[command(flatten)]
     pub headless: HeadlessArgs,
     /// Override the CLI chat proxy base URL.
-    #[arg(long = "cli-chat-proxy-base-url")]
+    #[arg(long = "cli-chat-proxy-base-url", hide = true)]
     pub cli_chat_proxy_base_url: Option<String>,
     /// Override the public xAI API base URL.
-    #[arg(long = "xai-api-base-url")]
+    #[arg(long = "xai-api-base-url", hide = true)]
     pub xai_api_base_url: Option<String>,
     /// Agent runtime mode
     #[command(subcommand)]
@@ -324,13 +369,13 @@ impl AgentArgs {
                 Ok(canonical) if canonical.is_dir() => Some(canonical),
                 Ok(_) => {
                     eprintln!(
-                        "grok: --plugin-dir {}: not a directory; skipping",
+                        "whale: --plugin-dir {}: not a directory; skipping",
                         p.display()
                     );
                     None
                 }
                 Err(e) => {
-                    eprintln!("grok: --plugin-dir {}: {e}; skipping", p.display());
+                    eprintln!("whale: --plugin-dir {}: {e}; skipping", p.display());
                     None
                 }
             })
@@ -342,19 +387,21 @@ impl AgentArgs {
 pub enum AgentCmd {
     /// Run the agent over stdio
     Stdio,
-    /// Run the agent headlessly over the Grok WebSocket relay
+    /// Inherited relay mode; rejected by Whale at runtime.
+    #[command(hide = true)]
     Headless(HeadlessArgs),
     /// Run the agent as a WebSocket server
     Serve(ServeArgs),
-    /// Run as the shared leader process for other clients
+    /// Inherited relay coordinator; rejected by Whale at runtime.
+    #[command(hide = true)]
     Leader(LeaderArgs),
 }
 /// WebSocket URL override arguments, used by headless / leader / serve modes.
 #[derive(Debug, clap::Args, Clone, Default)]
 pub struct HeadlessArgs {
-    #[arg(long = "grok-ws-origin")]
+    #[arg(long = "grok-ws-origin", hide = true)]
     pub grok_ws_origin: Option<String>,
-    #[arg(long = "grok-ws-url")]
+    #[arg(long = "grok-ws-url", hide = true)]
     pub grok_ws_url: Option<String>,
 }
 /// Arguments for the `agent serve` subcommand.
@@ -364,10 +411,10 @@ pub struct ServeArgs {
     #[arg(long, default_value = "127.0.0.1:2419")]
     pub bind: SocketAddr,
     /// Secret token for client authentication (auto-generated if not provided)
-    #[arg(long, env = "GROK_AGENT_SECRET")]
+    #[arg(long, env = "WHALE_AGENT_SECRET")]
     pub secret: Option<String>,
-    /// Remote agent URL for proxy mode
-    #[arg(long)]
+    /// Inherited remote proxy mode; rejected by Whale at runtime.
+    #[arg(long, hide = true)]
     pub remote: Option<String>,
     /// Authentication and WebSocket URL overrides
     #[command(flatten)]
@@ -409,9 +456,9 @@ pub struct LeaderArgs {
 }
 #[derive(Debug, Clone, Parser)]
 #[command(
-    name = "grok",
+    name = "whale",
     version = env!("VERSION_WITH_COMMIT"),
-    about = "Grok Build TUI",
+    about = "DeepSeek-native agentic coding",
     disable_version_flag = true,
     next_display_order = None,
     help_template = "\
@@ -435,11 +482,12 @@ pub struct PagerArgs {
     /// Working directory.
     #[arg(long)]
     pub cwd: Option<PathBuf>,
-    /// Use a custom leader socket path instead of the default `~/.grok/leader.sock`.
+    /// Use a custom leader socket path instead of the default `~/.whale/leader.sock`.
     #[arg(
         long = "leader-socket",
         value_name = "PATH",
         global = true,
+        hide = true,
         value_hint = ValueHint::FilePath
     )]
     pub leader_socket: Option<PathBuf>,
@@ -525,11 +573,21 @@ pub struct PagerArgs {
     /// Model ID to use.
     #[clap(short = 'm', long = "model", value_name = "MODEL")]
     pub model: Option<String>,
-    /// Reasoning effort for reasoning models
+    /// Whale orchestration topology and compute budget
     #[clap(
-        long = "reasoning-effort",
-        visible_alias = "effort",
+        long = "effort",
+        value_name = "LEVEL",
+        default_value = "auto",
+        global = true,
+        value_parser = ["auto", "low", "medium", "high", "leviathan"]
+    )]
+    pub orchestration_effort: String,
+    /// Native DeepSeek thinking intensity (low, high, or max)
+    #[clap(
+        long = "thinking-effort",
+        visible_alias = "reasoning-effort",
         value_name = "EFFORT",
+        value_parser = ["low", "high", "max"],
         overrides_with = "reasoning_effort"
     )]
     pub reasoning_effort: Option<String>,
@@ -715,7 +773,7 @@ pub struct PagerArgs {
     )]
     pub background_wait_timeout_secs: u64,
     /// Sandbox profile for filesystem and network access.
-    #[arg(long, env = "GROK_SANDBOX", value_name = "PROFILE")]
+    #[arg(long, env = "WHALE_SANDBOX", value_name = "PROFILE")]
     pub sandbox: Option<String>,
     /// Session storage mode: local or writeback.
     #[arg(long = "storage-mode", value_name = "MODE", hide = true)]
@@ -752,11 +810,11 @@ pub struct PagerArgs {
     /// Run inline instead of using the terminal alternate screen.
     #[arg(long = "no-alt-screen")]
     pub no_alt_screen: bool,
-    /// Experimental: scrollback-native rendering. Finalized blocks are printed
+    /// Use scrollback-native rendering. Finalized blocks are printed
     /// into the terminal's native scrollback (use the terminal's own scroll /
     /// selection); a small pinned region holds the prompt + running turn.
-    /// Session-scoped only — does not write config. To default plain `grok` to
-    /// minimal, set `[ui] screen_mode = "minimal"` in ~/.grok/config.toml.
+    /// Session-scoped only — does not write config. To default plain `whale` to
+    /// minimal, set `[ui] screen_mode = "minimal"` in ~/.whale/config.toml.
     #[arg(long = "minimal")]
     pub minimal: bool,
     /// Open in the standard fullscreen TUI for this session, overriding a
@@ -765,14 +823,14 @@ pub struct PagerArgs {
     /// policy (--no-alt-screen, [terminal] alt_screen, terminal auto-detection).
     #[arg(long = "fullscreen", conflicts_with = "minimal")]
     pub fullscreen: bool,
-    /// Write sampling events to ~/.grok/logs/sampling.jsonl.
-    #[arg(long = "log-sampling", env = "GROK_LOG_SAMPLING", hide = true)]
+    /// Write sampling events to ~/.whale/logs/sampling.jsonl.
+    #[arg(long = "log-sampling", env = "WHALE_LOG_SAMPLING", hide = true)]
     pub log_sampling: bool,
     /// Show the login screen even when credentials are already available.
     #[arg(long = "force-login", hide = true)]
     pub force_login: bool,
-    /// Use OAuth when the welcome screen starts authentication.
-    #[arg(long = "oauth")]
+    /// Retained internally while the inherited welcome flow is removed.
+    #[arg(skip)]
     pub oauth: bool,
     /// Connect to a shared leader process.
     #[arg(long, conflicts_with = "no_leader", hide = true)]
@@ -780,7 +838,7 @@ pub struct PagerArgs {
     /// Run standalone even when leader mode is configured.
     #[arg(long, conflicts_with = "leader", hide = true)]
     pub no_leader: bool,
-    /// Initial prompt for the interactive session, e.g. `grok "fix the bug"` or `grok --worktree=feat "create this feature"`.
+    /// Initial prompt for the interactive session, e.g. `whale "fix the bug"` or `whale --worktree=feat "create this feature"`.
     #[arg(
         value_name = "PROMPT",
         conflicts_with_all = &["single",
@@ -836,8 +894,8 @@ impl PagerArgs {
             .map(std::path::Path::new)
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
-            .filter(|n| *n == "grok" || *n == "agent")
-            .unwrap_or("grok")
+            .filter(|n| *n == "whale" || *n == "agent")
+            .unwrap_or("whale")
             .to_owned();
         Self::parse_from(std::iter::once(bin_name).chain(std::env::args().skip(1)))
     }
@@ -1432,40 +1490,61 @@ mod tests {
         assert!(alias.trust);
     }
     #[test]
-    fn reasoning_effort_and_effort_alias_parse_same_field() {
-        let long = PagerArgs::try_parse_from(["grok", "--reasoning-effort", "high"])
-            .expect("--reasoning-effort parses");
-        assert_eq!(long.reasoning_effort.as_deref(), Some("high"));
-        let alias =
-            PagerArgs::try_parse_from(["grok", "--effort", "high"]).expect("--effort alias parses");
-        assert_eq!(alias.reasoning_effort.as_deref(), Some("high"));
+    fn orchestration_and_thinking_effort_are_separate() {
+        let args = PagerArgs::try_parse_from([
+            "whale",
+            "--effort",
+            "leviathan",
+            "--thinking-effort",
+            "max",
+        ])
+        .expect("both effort dimensions parse");
+        assert_eq!(args.orchestration_effort, "leviathan");
+        assert_eq!(args.reasoning_effort.as_deref(), Some("max"));
     }
     #[test]
-    fn reasoning_effort_accepts_max_and_remapped_ids() {
-        let max = PagerArgs::try_parse_from(["grok", "--effort", "max"]).expect("max parses");
+    fn thinking_effort_accepts_native_values() {
+        let low =
+            PagerArgs::try_parse_from(["whale", "--thinking-effort", "low"]).expect("low parses");
+        assert_eq!(low.reasoning_effort.as_deref(), Some("low"));
+        let max =
+            PagerArgs::try_parse_from(["whale", "--thinking-effort", "max"]).expect("max parses");
         assert_eq!(max.reasoning_effort.as_deref(), Some("max"));
-        let deep =
-            PagerArgs::try_parse_from(["grok", "--reasoning-effort", "deep"]).expect("deep parses");
-        assert_eq!(deep.reasoning_effort.as_deref(), Some("deep"));
+        let alias = PagerArgs::try_parse_from(["whale", "--reasoning-effort", "high"])
+            .expect("compatibility name parses");
+        assert_eq!(alias.reasoning_effort.as_deref(), Some("high"));
+
+        let non_native = PagerArgs::try_parse_from(["whale", "--thinking-effort", "medium"])
+            .expect_err("compatibility-only effort must fail at the CLI boundary");
+        assert_eq!(non_native.kind(), clap::error::ErrorKind::InvalidValue);
     }
     #[test]
-    fn reasoning_effort_last_flag_wins_when_both_names_set() {
+    fn agent_args_thinking_effort_parses() {
         let args =
-            PagerArgs::try_parse_from(["grok", "--reasoning-effort", "low", "--effort", "high"])
-                .expect("both effort flag names parse");
-        assert_eq!(args.reasoning_effort.as_deref(), Some("high"));
-        let reverse =
-            PagerArgs::try_parse_from(["grok", "--effort", "high", "--reasoning-effort", "low"])
-                .expect("both effort flag names parse (reverse order)");
-        assert_eq!(reverse.reasoning_effort.as_deref(), Some("low"));
-    }
-    #[test]
-    fn agent_args_effort_alias_parses() {
-        let args = PagerArgs::try_parse_from(["grok", "agent", "--effort", "max", "stdio"])
-            .expect("agent --effort parses");
+            PagerArgs::try_parse_from(["whale", "agent", "--thinking-effort", "max", "stdio"])
+                .expect("agent --thinking-effort parses");
         let Command::Agent(agent) = args.command.expect("agent subcommand") else {
             panic!("expected agent subcommand");
         };
         assert_eq!(agent.reasoning_effort.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn whale_mission_commands_parse() {
+        let run =
+            PagerArgs::try_parse_from(["whale", "run", "--dry-run", "repair", "the", "parser"])
+                .expect("run mission parses");
+        let Some(Command::Run(run)) = run.command else {
+            panic!("expected run command");
+        };
+        assert!(run.dry_run);
+        assert_eq!(run.task.join(" "), "repair the parser");
+
+        let review =
+            PagerArgs::try_parse_from(["whale", "review", "--fix"]).expect("review mission parses");
+        assert!(matches!(
+            review.command,
+            Some(Command::Review(ReviewArgs { fix: true, .. }))
+        ));
     }
 }

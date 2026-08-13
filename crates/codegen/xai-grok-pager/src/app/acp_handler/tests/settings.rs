@@ -582,9 +582,8 @@
         assert!(!app.show_resolved_model, "other settings fields still apply");
     }
 
-    /// Temporary client kill switch: remote `sharing_enabled: true` must not
-    /// re-enable share UI. Agents stay off and `/share` stays menu-hidden
-    /// (typed `/share` still dispatches for the disable message).
+    /// Remote `sharing_enabled: true` must not re-enable a hosted feature that
+    /// Whale does not ship. Agents stay off and `/share` remains unavailable.
     #[test]
     fn settings_update_sharing_enabled_true_stays_forced_off() {
         let mut app = make_app_with_agent("sess-share-kill");
@@ -605,7 +604,7 @@
 
         assert!(
             !app.sharing_enabled,
-            "remote true must not lift the temporary kill switch"
+            "remote true must not enable hosted sharing"
         );
         for agent in app.agents.values() {
             assert!(!agent.sharing_enabled);
@@ -615,8 +614,8 @@
                 "/share stays out of the completion menu"
             );
             assert!(
-                reg.get_for_dispatch("share").is_some(),
-                "typed /share still resolves so the disable path can run"
+                reg.get_for_dispatch("share").is_none(),
+                "typed /share must not reach an inherited hosted path"
             );
         }
     }

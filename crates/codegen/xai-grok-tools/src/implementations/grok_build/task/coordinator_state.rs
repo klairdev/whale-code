@@ -138,6 +138,7 @@ pub trait ChildRunner: 'static {
 pub enum SubagentLimitDecision {
     QueuedAtConcurrentLimit { limit: usize },
     RejectedAtConcurrentLimit { limit: usize },
+    RejectedAtTotalLimit { limit: usize },
 }
 
 /// What asked for the spawn that hit a limit. Workflow-owned spawns bypass
@@ -165,12 +166,30 @@ pub struct SubagentLimitNotice {
 /// Host-injected observer for admission decisions.
 pub type SubagentLimitSink = Arc<dyn Fn(SubagentLimitNotice) + Send + Sync>;
 
+/// Optional live admission override for one parent session.
+///
+/// Hosts use this to narrow an already-running coordinator when a session
+/// changes orchestration effort. Values are always intersected with the
+/// immutable limits supplied at coordinator construction, so a client can
+/// never raise its launch-time security/cost envelope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionSubagentLimits {
+    pub max_concurrent: usize,
+    pub max_total: Option<usize>,
+}
+
+pub type SessionSubagentLimitProvider =
+    Arc<dyn Fn(&str) -> Option<SessionSubagentLimits> + Send + Sync>;
+
 /// Host-configurable lifecycle policy. The transition logic remains shared.
 #[derive(Clone)]
 pub struct CoordinatorConfig {
     pub foreground_budget: std::time::Duration,
     /// Session-scoped spawn limits enforced by the coordinator.
     pub limits: super::admission::SubagentLimits,
+    /// Maximum accepted child runs per parent session. Unlike the concurrent
+    /// limit, this never resets when a child completes. `None` is unbounded.
+    pub max_total_children_per_session: Option<usize>,
     /// Observer for spawns that hit an admission limit.
     pub limit_sink: Option<SubagentLimitSink>,
     /// Whether the host drains completion summaries between turns.
@@ -190,6 +209,7 @@ impl Default for CoordinatorConfig {
         Self {
             foreground_budget: std::time::Duration::from_secs(45),
             limits: super::admission::SubagentLimits::default(),
+            max_total_children_per_session: None,
             limit_sink: None,
             buffer_completions: false,
             buffered_completion_output_cap: None,
@@ -202,6 +222,10 @@ impl std::fmt::Debug for CoordinatorConfig {
         f.debug_struct("CoordinatorConfig")
             .field("foreground_budget", &self.foreground_budget)
             .field("limits", &self.limits)
+            .field(
+                "max_total_children_per_session",
+                &self.max_total_children_per_session,
+            )
             .field("limit_sink", &self.limit_sink.is_some())
             .field("buffer_completions", &self.buffer_completions)
             .field(

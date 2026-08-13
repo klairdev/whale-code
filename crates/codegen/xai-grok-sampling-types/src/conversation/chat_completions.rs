@@ -300,6 +300,7 @@ impl From<ConversationRequest> for ChatCompletionRequest {
             tool_choice,
             search_parameters: None,
             response_format,
+            thinking: None,
             reasoning_effort: req.reasoning_effort,
             x_grok_conv_id: req.x_grok_conv_id,
             x_grok_req_id: req.x_grok_req_id,

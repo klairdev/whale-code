@@ -1,0 +1,21 @@
+[package]
+name = "whale-credentials"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "OS-backed credential storage for Whale Code"
+
+[dependencies]
+thiserror = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service"] }
+
+[lints]
+workspace = true

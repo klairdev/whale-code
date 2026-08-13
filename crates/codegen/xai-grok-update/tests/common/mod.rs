@@ -50,7 +50,7 @@ pub fn test_home() -> &'static PathBuf {
         // SAFETY: called once at OnceLock init, before any other thread touches
         // these env vars. Tests using this helper must be `#[serial]`.
         unsafe {
-            std::env::set_var("GROK_HOME", &path);
+            std::env::set_var("WHALE_HOME", &path);
             std::env::remove_var("GROK_TEST_VERSION");
             std::env::remove_var("NPM_TOKEN");
             std::env::remove_var("GROK_INSTALLER");

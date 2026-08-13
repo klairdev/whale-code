@@ -6,12 +6,12 @@
 //! domain; trusted on every launch, independent of network/cache. `None` off macOS.
 
 #[cfg(target_os = "macos")]
-const MANAGED_PREFERENCES_DOMAIN: &str = "ai.x.grok";
+const MANAGED_PREFERENCES_DOMAIN: &str = "dev.whalecode.cli";
 #[cfg(target_os = "macos")]
 const REQUIREMENTS_KEY: &str = "requirements_toml_base64";
 
 /// Synthetic source label for the MDM layer (no file on disk); diagnostics only.
-pub const MDM_REQUIREMENTS_SOURCE: &str = "ai.x.grok:requirements_toml_base64";
+pub const MDM_REQUIREMENTS_SOURCE: &str = "dev.whalecode.cli:requirements_toml_base64";
 
 /// The MDM-forced requirements TOML, or `None` when none is forced (or not macOS).
 pub(crate) fn managed_preferences_requirements() -> Option<toml::Value> {

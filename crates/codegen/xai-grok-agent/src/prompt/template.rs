@@ -747,11 +747,11 @@ mod tests {
             "interactive prompt must keep the <user_guide> block"
         );
         assert!(
-            prompt.contains("interactive CLI tool"),
+            prompt.contains("an interactive CLI"),
             "interactive prompt must declare interactive mode in the header"
         );
         assert!(
-            !prompt.contains("autonomous agent"),
+            !prompt.contains("autonomous and complete"),
             "interactive prompt must NOT advertise non-interactive (autonomous) mode"
         );
     }
@@ -770,11 +770,11 @@ mod tests {
             "non-interactive prompt must suppress the <user_guide> block"
         );
         assert!(
-            prompt.contains("autonomous agent"),
+            prompt.contains("autonomous and complete"),
             "non-interactive prompt must declare autonomous mode in the header"
         );
         assert!(
-            !prompt.contains("interactive CLI tool"),
+            !prompt.contains("an interactive CLI"),
             "non-interactive prompt must NOT claim to be the interactive CLI"
         );
         // Sanity: rest of the template still renders.

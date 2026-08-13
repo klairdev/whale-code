@@ -36,8 +36,8 @@ use super::types::{
 pub use super::coordinator_state::{
     ChildCompletion, ChildControl, ChildReporter, ChildRunOutput, ChildRunRequest, ChildRunner,
     CompletionDisposition, CoordinatorConfig, LimitedSpawnOrigin, LocalBoxFuture,
-    MAX_COMPLETED_ENTRIES, SendBoxFuture, StartedChild, SubagentLimitDecision, SubagentLimitNotice,
-    SubagentLimitSink, SubagentProgress,
+    MAX_COMPLETED_ENTRIES, SendBoxFuture, SessionSubagentLimitProvider, SessionSubagentLimits,
+    StartedChild, SubagentLimitDecision, SubagentLimitNotice, SubagentLimitSink, SubagentProgress,
 };
 use queue::{QUEUED_REAP_INTERVAL, QueuedCaller, SpawnQueue, StartOrigin};
 
@@ -49,6 +49,7 @@ pub struct SubagentCoordinator<R: ChildRunner> {
     runner: R,
     config: CoordinatorConfig,
     admission: Admission,
+    session_limit_provider: Option<SessionSubagentLimitProvider>,
     queued: SpawnQueue,
     /// When the queued sweep last ran; bounds how stale an out-of-band
     /// token cancel of a queued spawn can get (see [`Self::next_deadline`]).
@@ -61,6 +62,10 @@ pub struct SubagentCoordinator<R: ChildRunner> {
     active: HashMap<String, ActiveChild<R::Control>>,
     completed: HashMap<String, CompletedChild>,
     completed_order: VecDeque<String>,
+    /// Accepted child runs by root parent. This is intentionally monotonic for
+    /// the coordinator lifetime so completion-cache eviction cannot reopen a
+    /// mission's cost budget.
+    admitted_per_session: HashMap<String, usize>,
     waiters: HashMap<String, Vec<BlockingWaiter>>,
     workflow_cancel_waiters: HashMap<String, Vec<oneshot::Sender<SubagentCancelOutcome>>>,
     /// Per-parent delete-path teardown drain, present only while a
@@ -126,6 +131,7 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             internal_rx,
             runner,
             admission: Admission::new(config.limits),
+            session_limit_provider: None,
             queued: SpawnQueue::default(),
             last_queued_reap: tokio::time::Instant::now(),
             draining_queued: false,
@@ -134,6 +140,7 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             active: HashMap::new(),
             completed: HashMap::new(),
             completed_order: VecDeque::new(),
+            admitted_per_session: HashMap::new(),
             waiters: HashMap::new(),
             workflow_cancel_waiters: HashMap::new(),
             teardown_drains: HashMap::new(),
@@ -146,6 +153,37 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             progress: FuturesUnordered::new(),
             list_requests: HashMap::new(),
             next_list_request_id: 0,
+        }
+    }
+
+    /// Install a host-owned provider that can narrow limits per live session.
+    /// The launch-time coordinator limits remain the immutable upper bound.
+    pub fn with_session_limit_provider(mut self, provider: SessionSubagentLimitProvider) -> Self {
+        self.session_limit_provider = Some(provider);
+        self
+    }
+
+    fn effective_max_concurrent(&self, parent_session_id: &str) -> usize {
+        let launch_ceiling = self.admission.max_concurrent();
+        self.session_limit_provider
+            .as_ref()
+            .and_then(|provider| provider(parent_session_id))
+            .map(|limits| limits.max_concurrent.max(1).min(launch_ceiling))
+            .unwrap_or(launch_ceiling)
+    }
+
+    fn effective_max_total(&self, parent_session_id: &str) -> Option<usize> {
+        let dynamic = self
+            .session_limit_provider
+            .as_ref()
+            .and_then(|provider| provider(parent_session_id))
+            .and_then(|limits| limits.max_total)
+            .map(|limit| limit.max(1));
+        match (self.config.max_total_children_per_session, dynamic) {
+            (Some(launch), Some(live)) => Some(launch.min(live)),
+            (Some(launch), None) => Some(launch),
+            (None, Some(live)) => Some(live),
+            (None, None) => None,
         }
     }
 

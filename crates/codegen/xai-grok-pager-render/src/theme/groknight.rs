@@ -1,4 +1,4 @@
-//! GrokNight theme — neutral gray base with TokyoNight accent colors.
+//! Abyss — Whale's near-black oceanic theme.
 //!
 //! The canonical palette is defined in RGB (`Color::Rgb`). At startup the
 //! theme is run through [`Theme::quantized`] which downgrades every color
@@ -13,54 +13,49 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::Rgb(r, g, b)
 }
 
-// GrokNight palette — neutral gray base + TokyoNight accent colors.
-//
-// Backgrounds and text use a custom grayscale ramp anchored at:
-//   • bg  = #141414 (20)
-//   • fg  = #f3f3f3 (243)
-//
-// Accent colors are the original TokyoNight Night hex values.
+// The internal constructor name is retained for upstream compatibility;
+// the public canonical name is `abyss`.
 #[allow(dead_code)]
 mod palette {
     use super::*;
 
     // ── Backgrounds ─────────────────────────────────────────────────────
-    pub const BG: Color = rgb(10, 10, 10); //  #0a0a0a — Night (terminal bg)
-    pub const BG_DARK: Color = rgb(12, 12, 12); //  #0c0c0c — darkest
-    pub const BG_STORM_DARK: Color = rgb(17, 17, 17); //  #111111 — dark bg
-    pub const BG_STORM: Color = rgb(20, 20, 20); //  #141414 — main bg
-    pub const BG_HIGHLIGHT: Color = rgb(36, 36, 36); //  #242424 — highlight bg
+    pub const BG: Color = rgb(3, 7, 11); // #03070B — terminal trench
+    pub const BG_DARK: Color = rgb(5, 9, 15); // #05090F — deepest panel
+    pub const BG_STORM_DARK: Color = rgb(7, 17, 27); // #07111B — recessed panel
+    pub const BG_STORM: Color = rgb(8, 20, 31); // #08141F — main surface
+    pub const BG_HIGHLIGHT: Color = rgb(16, 38, 58); // #10263A — selected surface
 
     // ── Text / grays ────────────────────────────────────────────────────
-    pub const FG: Color = rgb(225, 225, 225); // #e1e1e1 — primary text
-    pub const FG_DARK: Color = rgb(200, 200, 200); // #c8c8c8 — secondary text
-    pub const FG_GUTTER: Color = rgb(65, 65, 65); //  #414141 — dim
-    pub const COMMENT: Color = rgb(108, 108, 108); //  #6c6c6c — muted
-    pub const DARK3: Color = rgb(90, 90, 90); //  #5a5a5a — medium gray
-    pub const DARK5: Color = rgb(120, 120, 120); // #787878 — bright gray
+    pub const FG: Color = rgb(231, 245, 255); // #E7F5FF — primary text
+    pub const FG_DARK: Color = rgb(169, 195, 212); // #A9C3D4 — secondary text
+    pub const FG_GUTTER: Color = rgb(63, 88, 105); // #3F5869 — dim
+    pub const COMMENT: Color = rgb(105, 132, 148); // #698494 — muted
+    pub const DARK3: Color = rgb(82, 108, 124); // #526C7C — medium
+    pub const DARK5: Color = rgb(142, 169, 184); // #8EA9B8 — bright muted
 
     // ── Accent colors (TokyoNight Night) ─────────────────────────────────
-    pub const BLUE: Color = rgb(122, 162, 247); // #7aa2f7
-    pub const BLUE0: Color = rgb(61, 89, 161); // #3d59a1
-    pub const BLUE1: Color = rgb(58, 149, 171); // #3A95AB
-    pub const CYAN: Color = rgb(125, 207, 255); // #7dcfff
-    pub const GREEN: Color = rgb(158, 206, 106); // #9ece6a
-    pub const GREEN1: Color = rgb(115, 218, 202); // #73daca
-    pub const MAGENTA: Color = rgb(187, 154, 247); // #bb9af7
-    pub const ORANGE: Color = rgb(255, 158, 100); // #ff9e64
-    pub const PURPLE: Color = rgb(157, 124, 216); // #9d7cd8
-    pub const RED: Color = rgb(247, 118, 142); // #f7768e
-    pub const RED1: Color = rgb(219, 75, 75); // #db4b4b
-    pub const TEAL: Color = rgb(26, 188, 156); // #1abc9c
-    pub const YELLOW: Color = rgb(224, 175, 104); // #e0af68
+    pub const BLUE: Color = rgb(76, 141, 255); // #4C8DFF
+    pub const BLUE0: Color = rgb(38, 82, 145); // #265291
+    pub const BLUE1: Color = rgb(67, 179, 224); // #43B3E0
+    pub const CYAN: Color = rgb(39, 211, 255); // #27D3FF
+    pub const GREEN: Color = rgb(87, 227, 180); // #57E3B4
+    pub const GREEN1: Color = rgb(76, 207, 190); // #4CCFBE
+    pub const MAGENTA: Color = rgb(106, 141, 255); // #6A8DFF
+    pub const ORANGE: Color = rgb(127, 216, 255); // #7FD8FF
+    pub const PURPLE: Color = rgb(167, 139, 250); // #A78BFA
+    pub const RED: Color = rgb(255, 107, 122); // #FF6B7A
+    pub const RED1: Color = rgb(220, 74, 91); // #DC4A5B
+    pub const TEAL: Color = rgb(52, 213, 196); // #34D5C4
+    pub const YELLOW: Color = rgb(243, 201, 105); // #F3C969
 
-    pub const RED_DARK: Color = rgb(66, 14, 20); // #420e14 — quantizes to 256-color red, not gray
-    pub const GREEN_DARK: Color = rgb(6, 56, 6); // #063806 — quantizes to 256-color green, not gray
+    pub const RED_DARK: Color = rgb(55, 18, 29); // #37121D
+    pub const GREEN_DARK: Color = rgb(8, 50, 44); // #08322C
 }
 use palette::*;
 
 impl Theme {
-    /// GrokNight theme — neutral gray base with TokyoNight accents.
+    /// Abyss theme — oceanic depth with bioluminescent state colors.
     ///
     /// Colors are defined in RGB. Call [`Theme::quantized`] to downgrade
     /// them to the terminal's supported color level before rendering.
@@ -68,9 +63,9 @@ impl Theme {
         Self {
             bg_base: BG_STORM,
             bg_light: BG_HIGHLIGHT,
-            bg_dark: rgb(28, 28, 28), // lighter than bg_base for visible code blocks
+            bg_dark: rgb(10, 23, 35),
             bg_highlight: BG_HIGHLIGHT,
-            bg_hover: rgb(44, 44, 44),
+            bg_hover: rgb(21, 49, 74),
             bg_terminal: BG,
 
             accent_user: FG_DARK,
@@ -86,7 +81,7 @@ impl Theme {
             text_primary: FG,
             text_secondary: FG_DARK,
 
-            gray_dim: rgb(88, 88, 88), // #585858 — slightly brighter than FG_GUTTER
+            gray_dim: rgb(72, 98, 116),
             gray: COMMENT,
             gray_bright: DARK5,
 
@@ -97,16 +92,16 @@ impl Theme {
 
             fuzzy_accent: BLUE,
 
-            accent_plan: rgb(255, 219, 141), // #FFDB8D — golden
+            accent_plan: rgb(255, 204, 102),
 
-            accent_verify: rgb(187, 154, 247), // #bb9af7 — violet
+            accent_verify: rgb(167, 139, 250),
 
-            accent_remember: Color::Rgb(139, 195, 74), // #8BC34A — Material Design light green
+            accent_remember: rgb(87, 227, 180),
 
-            selection_border: rgb(60, 60, 65),
-            prompt_border: rgb(50, 50, 55), // #323237 — dimmer prompt chrome
-            prompt_border_active: rgb(80, 80, 88), // #505058 — brighter when focused
-            hover_border: rgb(30, 30, 34),
+            selection_border: rgb(52, 105, 139),
+            prompt_border: rgb(32, 70, 96),
+            prompt_border_active: CYAN,
+            hover_border: rgb(22, 52, 77),
 
             accent_model: TEAL,
 
@@ -120,7 +115,7 @@ impl Theme {
             diff_equal_fg: COMMENT,
             diff_gutter_fg: COMMENT,
 
-            bg_visual: rgb(54, 54, 54),
+            bg_visual: rgb(17, 48, 70),
 
             paste_bg: BG_STORM_DARK,
             paste_fg: FG_DARK,
@@ -142,9 +137,9 @@ impl Theme {
             md_task_checked: GREEN,
             md_task_unchecked: FG_DARK, // text_secondary
             md_muted: COMMENT,
-            md_code_bg: rgb(28, 28, 28),
+            md_code_bg: rgb(10, 23, 35),
             md_text: FG_DARK,
-            link_fg: rgb(122, 166, 218), // #7aa6da -- soft blue for dark bg
+            link_fg: CYAN,
         }
     }
 }
@@ -154,11 +149,11 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "known broken: expected accent values drift from runtime theme"]
-    fn test_groknight_theme() {
+    fn abyss_palette_has_expected_identity_colors() {
         let theme = Theme::groknight();
-        assert!(matches!(theme.bg_base, Color::Rgb(20, 20, 20)));
-        assert!(matches!(theme.accent_user, Color::Rgb(225, 225, 225)));
-        assert!(matches!(theme.text_primary, Color::Rgb(225, 225, 225)));
+        assert!(matches!(theme.bg_base, Color::Rgb(8, 20, 31)));
+        assert!(matches!(theme.accent_system, Color::Rgb(76, 141, 255)));
+        assert!(matches!(theme.running, Color::Rgb(39, 211, 255)));
+        assert!(matches!(theme.text_primary, Color::Rgb(231, 245, 255)));
     }
 }

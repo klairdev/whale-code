@@ -318,13 +318,19 @@ fn credit_limit_upsell_mode_prefers_unified_flag() {
 }
 
 #[test]
-fn is_credit_limit_error_matches_legacy_403_and_pool_402() {
+fn inherited_credit_ux_never_captures_generic_provider_402() {
     assert!(is_credit_limit_error(
         Some(403),
         "status 403: run out of credits"
     ));
-    // 402 Payment Required is always credit/spend on this surface.
-    assert!(is_credit_limit_error(Some(402), "anything"));
+    assert!(!is_credit_limit_error(
+        Some(402),
+        "DeepSeek balance exhausted"
+    ));
+    assert!(is_credit_limit_error(
+        Some(402),
+        "Grok Build coding credit balance exhausted"
+    ));
     assert!(is_credit_limit_error(
         None,
         "API error (status 402 Payment Required): Grok Build usage balance exhausted"

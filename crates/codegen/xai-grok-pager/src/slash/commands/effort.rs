@@ -1,4 +1,4 @@
-//! `/effort` — set reasoning effort on the current model without re-picking it.
+//! `/thinking` — set DeepSeek reasoning effort without re-picking the model.
 //!
 //! Thin wrapper over `Action::SwitchModel` with the session's current model
 //! id and the chosen effort (same wire path as `/model <name> <effort>`).
@@ -7,16 +7,20 @@ use crate::app::actions::Action;
 use crate::slash::command::{AppCtx, ArgItem, CommandExecCtx, CommandResult, SlashCommand};
 use crate::slash::commands::effort_levels::build_effort_arg_items;
 
-/// Set reasoning effort for the active model.
-pub struct EffortCommand;
+/// Set DeepSeek thinking effort for the active model.
+pub struct ThinkingCommand;
 
-impl SlashCommand for EffortCommand {
+impl SlashCommand for ThinkingCommand {
     fn name(&self) -> &str {
-        "effort"
+        "thinking"
+    }
+
+    fn aliases(&self) -> &[&str] {
+        &["reasoning", "thinking-effort"]
     }
 
     fn description(&self) -> &str {
-        "Set reasoning effort for the current model"
+        "Set DeepSeek thinking depth"
     }
 
     fn session_scoped(&self) -> bool {
@@ -26,7 +30,7 @@ impl SlashCommand for EffortCommand {
     fn usage(&self) -> &str {
         // Levels are model-specific; empty-args and UnknownToken errors list
         // the active model's offered option ids instead of a hardcoded set.
-        "/effort <level>"
+        "/thinking <level>"
     }
 
     fn takes_args(&self) -> bool {
@@ -77,7 +81,7 @@ impl SlashCommand for EffortCommand {
             } else {
                 offered.join("|")
             };
-            return CommandResult::Error(format!("Usage: /effort <{levels}>{current}"));
+            return CommandResult::Error(format!("Usage: /thinking <{levels}>{current}"));
         }
 
         // Same gate-first policy as the CLI (`--effort`) and headless.
@@ -153,12 +157,11 @@ mod tests {
         state.current = Some(id);
         state.reasoning_effort = Some(ReasoningEffort::Medium);
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "");
+        let result = ThinkingCommand.run(&mut ctx, "");
         match result {
             CommandResult::Error(msg) => {
-                assert!(msg.contains("Usage: /effort"));
-                // Legacy menu option ids only — not none/minimal.
-                assert!(msg.contains("xhigh|high|medium|low"), "msg={msg}");
+                assert!(msg.contains("Usage: /thinking"));
+                assert!(msg.contains("max|high|low"), "msg={msg}");
                 assert!(msg.contains("current: medium"));
                 assert!(!msg.contains("none"));
                 assert!(!msg.contains("minimal"));
@@ -174,12 +177,12 @@ mod tests {
         state.available.insert(id.clone(), info);
         state.current = Some(id);
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "turbo");
+        let result = ThinkingCommand.run(&mut ctx, "turbo");
         match result {
             CommandResult::Error(msg) => {
                 assert!(msg.contains("unknown effort level 'turbo'"), "msg={msg}");
                 assert!(msg.contains("use one of:"), "msg={msg}");
-                assert!(msg.contains("xhigh"), "msg={msg}");
+                assert!(msg.contains("max"), "msg={msg}");
                 assert!(!msg.contains("none"), "msg={msg}");
                 assert!(!msg.contains("minimal"), "msg={msg}");
             }
@@ -194,7 +197,7 @@ mod tests {
         state.available.insert(id.clone(), info);
         state.current = Some(id.clone());
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "high");
+        let result = ThinkingCommand.run(&mut ctx, "high");
         match result {
             CommandResult::Action(Action::SwitchModel { model_id, effort }) => {
                 assert_eq!(model_id, id);
@@ -206,15 +209,14 @@ mod tests {
 
     #[test]
     fn none_and_minimal_rejected_when_model_menu_omits_them() {
-        // Legacy fallback menu is low..xhigh — `none`/`minimal` used to pass
-        // through and 400 on grok-4.5; reject at the TUI instead.
+        // Whale exposes only DeepSeek's native low/high/max controls.
         let mut state = ModelState::default();
         let (id, info) = model_with_reasoning("reasoning-x", "Reasoning X");
         state.available.insert(id.clone(), info);
         state.current = Some(id);
         let mut ctx = dummy_exec_ctx(&state);
         for token in ["none", "minimal"] {
-            let result = EffortCommand.run(&mut ctx, token);
+            let result = ThinkingCommand.run(&mut ctx, token);
             match result {
                 CommandResult::Error(ref msg) => {
                     assert!(
@@ -256,7 +258,7 @@ mod tests {
         state.available.insert(id.clone(), info);
         state.current = Some(id.clone());
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "none");
+        let result = ThinkingCommand.run(&mut ctx, "none");
         match result {
             CommandResult::Action(Action::SwitchModel { model_id, effort }) => {
                 assert_eq!(model_id, id);
@@ -281,8 +283,8 @@ mod tests {
         state.available.insert(id.clone(), info);
         state.current = Some(id.clone());
         let mut ctx = dummy_exec_ctx(&state);
-        // The rendered row inserts the id; `/effort deep` must send `xhigh`.
-        match EffortCommand.run(&mut ctx, "deep") {
+        // The rendered row inserts the id; `/thinking deep` must send `xhigh`.
+        match ThinkingCommand.run(&mut ctx, "deep") {
             CommandResult::Action(Action::SwitchModel { model_id, effort }) => {
                 assert_eq!(model_id, id);
                 assert_eq!(effort, Some(ReasoningEffort::Xhigh));
@@ -298,7 +300,7 @@ mod tests {
         state.available.insert(id.clone(), info);
         state.current = Some(id);
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "high");
+        let result = ThinkingCommand.run(&mut ctx, "high");
         assert!(matches!(
             result,
             CommandResult::Error(msg) if msg.contains("does not support reasoning effort")
@@ -311,13 +313,13 @@ mod tests {
         let (id, info) = model_with_reasoning("reasoning-x", "Reasoning X");
         state.available.insert(id, info);
         let mut ctx = dummy_exec_ctx(&state);
-        let result = EffortCommand.run(&mut ctx, "high");
+        let result = ThinkingCommand.run(&mut ctx, "high");
         assert!(matches!(result, CommandResult::Error(msg) if msg.contains("No active model")));
     }
 
     #[test]
     fn suggest_args_none_without_current_or_support() {
-        let cmd = EffortCommand;
+        let cmd = ThinkingCommand;
         let empty = ModelState::default();
         let ctx = AppCtx {
             models: &empty,
@@ -356,7 +358,7 @@ mod tests {
         state.current = Some(id);
         state.reasoning_effort = Some(ReasoningEffort::High);
 
-        let cmd = EffortCommand;
+        let cmd = ThinkingCommand;
         let ctx = AppCtx {
             models: &state,
             cwd: std::path::Path::new("."),
@@ -369,12 +371,11 @@ mod tests {
         };
         let items = cmd.suggest_args(&ctx, "").unwrap();
         assert_eq!(items.len(), EFFORT_LEVELS.len());
-        assert_eq!(items[0].insert_text, "xhigh");
+        assert_eq!(items[0].insert_text, "max");
         assert_eq!(items[1].insert_text, "high");
         assert_eq!(items[1].display, "high (active)");
-        assert_eq!(items[2].insert_text, "medium");
-        assert_eq!(items[3].insert_text, "low");
+        assert_eq!(items[2].insert_text, "low");
         assert!(items[0].match_text.starts_with("a "));
-        assert!(items[3].match_text.starts_with("d "));
+        assert!(items[2].match_text.starts_with("c "));
     }
 }

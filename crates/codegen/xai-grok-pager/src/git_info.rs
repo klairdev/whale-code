@@ -651,7 +651,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         // serial(GROK_HOME) orders peers; EnvVarGuard restores on drop so
         // later `open_default()` callers do not see a deleted temp home.
-        let _grok_home = crate::test_util::EnvVarGuard::set("GROK_HOME", home.path());
+        let _grok_home = crate::test_util::EnvVarGuard::set("WHALE_HOME", home.path());
         let _ = xai_fast_worktree::db::WorktreeDb::open(home.path());
 
         let wt = crate::test_util::TempGitRepo::init("wt-branch");

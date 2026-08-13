@@ -20,14 +20,16 @@ use crate::types::compat::CompatConfig;
 /// `compat_default_matches_legacy_constants` asserts parity against.
 #[cfg(test)]
 pub(crate) const AGENT_FILENAMES: &[&str] = &[
-    "Agents.md",
     "Claude.md",
     "CLAUDE.md",
     "CLAUDE.local.md",
-    "AGENT.md",
-    "AGENTS.md",
     ".claude/CLAUDE.md",
     ".claude/CLAUDE.local.md",
+    "Agents.md",
+    "AGENT.md",
+    "AGENTS.md",
+    "WHALE.md",
+    "WHALE.local.md",
 ];
 
 /// Subdirectories to scan for `*.md` rules files.
@@ -35,7 +37,7 @@ pub(crate) const AGENT_FILENAMES: &[&str] = &[
 /// The runtime list is produced by `CompatConfig::rules_dirs()`; this constant
 /// is retained only as the all-on reference for the pinning test.
 #[cfg(test)]
-pub(crate) const RULES_DIRS: &[&str] = &[".grok/rules", ".claude/rules", ".cursor/rules"];
+pub(crate) const RULES_DIRS: &[&str] = &[".claude/rules", ".cursor/rules", ".whale/rules"];
 
 /// Maximum number of parent directories to walk upward per call.
 ///

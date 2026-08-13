@@ -1442,7 +1442,7 @@ pub(super) fn replay_disk_test_home() -> &'static std::path::Path {
     HOME.get_or_init(|| {
             let tmp = tempfile::tempdir().expect("tempdir creation");
             unsafe {
-                std::env::set_var("GROK_HOME", tmp.path());
+                std::env::set_var("WHALE_HOME", tmp.path());
             }
             tmp
         })

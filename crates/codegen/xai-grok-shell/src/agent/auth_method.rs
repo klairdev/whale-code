@@ -13,6 +13,33 @@ use crate::auth::PreferredAuthMethod;
 /// cell is correct.
 pub(crate) type SharedAuthMethodId = std::sync::Arc<arc_swap::ArcSwapOption<acp::AuthMethodId>>;
 
+/// Whale's only production authentication method.
+///
+/// The inherited ACP implementation still contains legacy xAI method helpers
+/// for protocol compatibility tests, but Whale never advertises or accepts
+/// them. All model traffic is authenticated with a DeepSeek API key resolved
+/// by `whale-credentials`.
+pub const DEEPSEEK_API_KEY_METHOD_ID: &str = "deepseek.api_key";
+
+pub fn has_deepseek_api_key() -> bool {
+    whale_credentials::resolve_deepseek_api_key()
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+pub(crate) fn deepseek_api_key_auth_method() -> acp::AuthMethod {
+    acp::AuthMethod::Agent(
+        acp::AuthMethodAgent::new(
+            acp::AuthMethodId::new(DEEPSEEK_API_KEY_METHOD_ID),
+            "DeepSeek API key".to_string(),
+        )
+        .description(Some(
+            "DEEPSEEK_API_KEY or Whale's secure operating-system credential".to_string(),
+        )),
+    )
+}
+
 /// Construct a [`SharedAuthMethodId`]. `None` is the pre-`authenticate` state.
 pub(crate) fn new_shared_auth_method_id(initial: Option<acp::AuthMethodId>) -> SharedAuthMethodId {
     std::sync::Arc::new(arc_swap::ArcSwapOption::new(
@@ -308,6 +335,7 @@ fn push_interactive_login(
 /// ACP session auth method. Use `is_session_based_method` for classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthMethodKind {
+    DeepSeekApiKey,
     XaiApiKey,
     CachedToken,
     GrokCom,
@@ -318,6 +346,7 @@ pub enum AuthMethodKind {
 impl AuthMethodKind {
     pub fn from_id(id: &acp::AuthMethodId) -> Self {
         match id.0.as_ref() {
+            DEEPSEEK_API_KEY_METHOD_ID => Self::DeepSeekApiKey,
             XAI_API_KEY_METHOD_ID => Self::XaiApiKey,
             CACHED_TOKEN_AUTH_METHOD_ID => Self::CachedToken,
             GROK_COM_METHOD_ID => Self::GrokCom,
@@ -328,7 +357,7 @@ impl AuthMethodKind {
 
     /// API key auth: no auth.json, no refresh, no user interaction.
     pub fn is_api_key(self) -> bool {
-        matches!(self, Self::XaiApiKey)
+        matches!(self, Self::DeepSeekApiKey | Self::XaiApiKey)
     }
 
     /// `true` for session-based methods (cached_token, grok.com, oidc).
@@ -403,7 +432,7 @@ pub(crate) fn session_token_auth_gate(
 pub const AUTH_ERROR_SESSION_EXPIRED: &str =
     "Session expired. Run `grok login` to re-authenticate.";
 
-pub const AUTH_ERROR_API_KEY: &str = "Authentication failed. Run `grok login`, set XAI_API_KEY, or add api_key to ~/.grok/config.toml.";
+pub const AUTH_ERROR_API_KEY: &str = "Authentication failed. Run `grok login`, set XAI_API_KEY, or add api_key to ~/.whale/config.toml.";
 
 /// Next ACP method id when `cached_token` cannot proceed (missing / expired /
 /// legacy WebLogin), or `None` when fallthrough is forbidden.
@@ -429,7 +458,8 @@ pub(crate) fn method_id_after_cached_token_unavailable(
 }
 
 /// Error when `preferred_method=api_key` but no key/BYOK credentials exist.
-pub const PREFERRED_API_KEY_UNAVAILABLE: &str = "preferred_method=api_key but no API key is configured (set XAI_API_KEY or model api_key/env_key in config.toml).";
+pub const PREFERRED_API_KEY_UNAVAILABLE: &str =
+    "No DeepSeek API key is configured. Run `whale login` or set DEEPSEEK_API_KEY.";
 
 /// Error when `preferred_method=oidc` but the session path cannot proceed.
 pub const PREFERRED_OIDC_UNAVAILABLE: &str =
@@ -455,7 +485,7 @@ pub(crate) fn cached_token_auth_method() -> acp::AuthMethod {
             acp::AuthMethodId::new(CACHED_TOKEN_AUTH_METHOD_ID),
             "cached_token".to_string(),
         )
-        .description(Some("Cached token from ~/.grok/auth.json".to_string())),
+        .description(Some("Cached token from ~/.whale/auth.json".to_string())),
     )
 }
 
@@ -765,7 +795,7 @@ mod tests {
     // ── End-to-end: enterprise TOML -> resolved models -> build_auth_methods ─
 
     /// END-TO-END REGRESSION TEST: parses the literal enterprise-style
-    /// `~/.grok/config.toml` skeleton from the bug report, walks it through
+    /// `~/.whale/config.toml` skeleton from the bug report, walks it through
     /// the same predicate (`should_advertise_xai_api_key`) and the same
     /// list-builder (`build_auth_methods`) that `MvpAgent::initialize()` uses
     /// in production, and asserts that `auth_methods.first()` is `xai.api_key`

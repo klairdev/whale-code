@@ -256,6 +256,69 @@ pub(crate) fn resolve_model_catalog(
     catalog
 }
 
+/// Runtime catalog used by the Whale executable.
+///
+/// Keeping this policy outside [`resolve_model_catalog`] lets inherited
+/// low-level configuration tests exercise their parser without widening the
+/// actual product boundary.
+pub(crate) fn resolve_whale_model_catalog(
+    cfg: &config::Config,
+    prefetched: Option<IndexMap<String, ModelEntry>>,
+) -> IndexMap<String, ModelEntry> {
+    let mut catalog = resolve_model_catalog(cfg, prefetched);
+
+    let before = catalog.len();
+    catalog.retain(|_, entry| {
+        entry
+            .info
+            .model
+            .parse::<whale_deepseek::DeepSeekModel>()
+            .is_ok()
+    });
+    let removed = before.saturating_sub(catalog.len());
+    if removed > 0 {
+        tracing::warn!(
+            count = removed,
+            "Whale ignored non-DeepSeek model entries at the runtime boundary"
+        );
+    }
+
+    // A user may tune presentation and safe per-model limits, but generic
+    // config cannot redirect a DeepSeek slug to an unrelated endpoint. Future
+    // gateway support goes through Whale's explicit, conformance-gated route
+    // enum instead of arbitrary OpenAI-compatible URLs.
+    for entry in catalog.values_mut() {
+        let model = entry
+            .info
+            .model
+            .parse::<whale_deepseek::DeepSeekModel>()
+            .expect("catalog was just filtered to DeepSeek models");
+        let capabilities = model.capabilities();
+        entry.info.model = model.direct_api_id().to_owned();
+        entry.info.base_url = whale_deepseek::DIRECT_API_BASE_URL.to_owned();
+        entry.api_base_url = Some(whale_deepseek::DIRECT_API_BASE_URL.to_owned());
+        entry.info.api_backend = xai_grok_sampling_types::ApiBackend::ChatCompletions;
+        entry.info.auth_scheme = xai_grok_sampler::AuthScheme::Bearer;
+        entry.info.context_window = std::num::NonZeroU64::new(capabilities.context_window_tokens)
+            .expect("DeepSeek context windows are non-zero");
+        if entry
+            .info
+            .max_completion_tokens
+            .is_some_and(|limit| limit > capabilities.max_output_tokens)
+        {
+            entry.info.max_completion_tokens = Some(capabilities.max_output_tokens);
+        }
+        entry.info.supports_backend_search = false;
+        entry.auth_provider = None;
+        entry
+            .info
+            .extra_headers
+            .retain(|name, _| !name.to_ascii_lowercase().starts_with("x-grok"));
+    }
+
+    catalog
+}
+
 /// Whether `effort` is a value this model will accept on the wire.
 fn model_offers_reasoning_effort(info: &config::ModelInfo, effort: ReasoningEffort) -> bool {
     if !info.supports_reasoning_effort {
@@ -264,10 +327,7 @@ fn model_offers_reasoning_effort(info: &config::ModelInfo, effort: ReasoningEffo
     if info.reasoning_efforts.is_empty() {
         matches!(
             effort,
-            ReasoningEffort::Low
-                | ReasoningEffort::Medium
-                | ReasoningEffort::High
-                | ReasoningEffort::Xhigh
+            ReasoningEffort::Low | ReasoningEffort::High | ReasoningEffort::Max
         )
     } else {
         info.reasoning_efforts.iter().any(|opt| opt.value == effort)

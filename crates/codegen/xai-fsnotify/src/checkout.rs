@@ -48,7 +48,12 @@ fn is_declared_submodule(dir: &Path) -> bool {
     let Some(workdir) = superproject.workdir() else {
         return false;
     };
-    let Ok(relative) = dir.strip_prefix(workdir) else {
+    // macOS may spell the same temporary path as `/var/...` and
+    // `/private/var/...`; compare canonical paths so a real submodule is not
+    // misclassified as an unrelated checkout.
+    let dir = canonical(dir);
+    let workdir = canonical(workdir);
+    let Ok(relative) = dir.strip_prefix(&workdir) else {
         return false;
     };
     // `.gitmodules` records paths with forward slashes on every platform.

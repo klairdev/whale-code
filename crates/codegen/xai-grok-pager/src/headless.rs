@@ -444,14 +444,10 @@ fn auto_respond_to_permissions(
 /// "Not signed in" error message, tailored to the session type.
 fn auth_required_message(interactive: bool) -> String {
     if interactive {
-        "Not signed in. Run `grok login` to authenticate \
-         (or `grok login --device-code` if no browser is available)."
-            .to_string()
+        "No DeepSeek API key is configured. Run `whale login` or set DEEPSEEK_API_KEY.".to_string()
     } else {
-        "Not signed in. To authenticate without a browser, run:\n  \
-         grok login --device-code\n\n\
-         Alternatively, set the XAI_API_KEY environment variable \
-         or run `grok login` on a machine with a browser."
+        "No DeepSeek API key is configured. Set DEEPSEEK_API_KEY for headless or CI use, \
+         or run `whale login` once on this machine."
             .to_string()
     }
 }
@@ -1249,7 +1245,7 @@ pub async fn run_single_turn(
     crate::unified_log::flush_blocking().await;
 
     if track_active {
-        // Non-blocking flock so a slow/network ~/.grok can't hang exit.
+        // Non-blocking flock so a slow/network ~/.whale can't hang exit.
         let _ = xai_grok_shell::active_sessions::try_unregister(&session_id);
     }
     // A mid-turn ACP close already reaped above; return that error before the normal outcome.

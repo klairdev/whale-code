@@ -13,7 +13,7 @@ pub enum OutputFormat {
     /// NDJSON of the agent native ACP session updates.
     #[value(name = "streaming-json")]
     StreamingJson,
-    /// NDJSON in the Anthropic Messages API wire format.
+    /// NDJSON in the Messages compatibility format.
     #[value(name = "streaming-messages-json")]
     StreamingMessagesJson,
 }

@@ -1,8 +1,4 @@
-//! GrokDay theme — neutral gray base (light) with deepened accent colors.
-//!
-//! Light counterpart to GrokNight. Backgrounds and text use a neutral
-//! grayscale ramp (no blue/warm tint). Accent colors are the same hue
-//! family as GrokNight but deepened for contrast on light backgrounds.
+//! Pearl — Whale's calm daylight counterpart to Abyss.
 
 use ratatui::style::{Color, Modifier};
 
@@ -16,38 +12,37 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
 mod palette {
     use super::*;
 
-    // ── Backgrounds (neutral light grays) ────────────────────────────────
-    pub const BG: Color = rgb(245, 245, 245); // #f5f5f5 — brightest (terminal bg)
-    pub const BG_DARK: Color = rgb(240, 240, 240); // #f0f0f0
-    pub const BG_STORM_DARK: Color = rgb(234, 234, 234); // #eaeaea
-    pub const BG_STORM: Color = rgb(238, 238, 238); // #eeeeee — main bg
-    pub const BG_HIGHLIGHT: Color = rgb(222, 222, 222); // #dedede — highlight bg
+    pub const BG: Color = rgb(247, 251, 253); // #F7FBFD
+    pub const BG_DARK: Color = rgb(241, 247, 250); // #F1F7FA
+    pub const BG_STORM_DARK: Color = rgb(230, 241, 246); // #E6F1F6
+    pub const BG_STORM: Color = rgb(241, 247, 250); // #F1F7FA
+    pub const BG_HIGHLIGHT: Color = rgb(220, 236, 243); // #DCECF3
 
     // ── Text / grays (neutral dark) ──────────────────────────────────────
-    pub const FG: Color = rgb(38, 38, 38); // #262626 — primary text
-    pub const FG_DARK: Color = rgb(68, 68, 68); // #444444 — secondary text
-    pub const FG_GUTTER: Color = rgb(178, 178, 178); // #b2b2b2 — dim
-    pub const COMMENT: Color = rgb(118, 118, 118); // #767676 — muted
-    pub const DARK3: Color = rgb(142, 142, 142); // #8e8e8e — medium gray
-    pub const DARK5: Color = rgb(98, 98, 98); // #626262 — bright gray
+    pub const FG: Color = rgb(16, 42, 58); // #102A3A
+    pub const FG_DARK: Color = rgb(53, 86, 106); // #35566A
+    pub const FG_GUTTER: Color = rgb(151, 178, 191); // #97B2BF
+    pub const COMMENT: Color = rgb(94, 125, 142); // #5E7D8E
+    pub const DARK3: Color = rgb(118, 148, 163); // #7694A3
+    pub const DARK5: Color = rgb(70, 104, 122); // #46687A
 
     // ── Accent colors (deepened for light-background contrast) ───────────
-    pub const BLUE: Color = rgb(47, 100, 210); // #2F64D2
-    pub const BLUE0: Color = rgb(40, 68, 138); // #28448A
-    pub const BLUE1: Color = rgb(15, 135, 162); // #0F87A2
-    pub const CYAN: Color = rgb(0, 130, 170); // #0082AA
-    pub const GREEN: Color = rgb(55, 142, 35); // #378E23
-    pub const GREEN1: Color = rgb(12, 148, 124); // #0C947C
-    pub const MAGENTA: Color = rgb(125, 75, 198); // #7D4BC6
-    pub const ORANGE: Color = rgb(195, 105, 30); // #C3691E
-    pub const PURPLE: Color = rgb(108, 62, 178); // #6C3EB2
-    pub const RED: Color = rgb(205, 48, 72); // #CD3048
-    pub const RED1: Color = rgb(175, 35, 35); // #AF2323
-    pub const TEAL: Color = rgb(10, 142, 112); // #0A8E70
-    pub const YELLOW: Color = rgb(162, 118, 18); // #A27612
+    pub const BLUE: Color = rgb(29, 99, 213); // #1D63D5
+    pub const BLUE0: Color = rgb(31, 72, 137); // #1F4889
+    pub const BLUE1: Color = rgb(0, 112, 155); // #00709B
+    pub const CYAN: Color = rgb(0, 124, 168); // #007CA8
+    pub const GREEN: Color = rgb(8, 122, 89); // #087A59
+    pub const GREEN1: Color = rgb(0, 132, 113); // #008471
+    pub const MAGENTA: Color = rgb(64, 88, 214); // #4058D6
+    pub const ORANGE: Color = rgb(0, 112, 155); // #00709B
+    pub const PURPLE: Color = rgb(112, 72, 181); // #7048B5
+    pub const RED: Color = rgb(198, 62, 85); // #C63E55
+    pub const RED1: Color = rgb(171, 43, 62); // #AB2B3E
+    pub const TEAL: Color = rgb(0, 125, 113); // #007D71
+    pub const YELLOW: Color = rgb(145, 101, 0); // #916500
 
-    pub const RED_LIGHT: Color = rgb(245, 218, 222); // #F5DADE — diff delete bg
-    pub const GREEN_LIGHT: Color = rgb(218, 242, 220); // #DAF2DC — diff insert bg
+    pub const RED_LIGHT: Color = rgb(252, 230, 234);
+    pub const GREEN_LIGHT: Color = rgb(220, 244, 236);
 }
 use palette::*;
 
@@ -56,9 +51,9 @@ impl Theme {
         Self {
             bg_base: BG_STORM,
             bg_light: BG_HIGHLIGHT,
-            bg_dark: rgb(228, 228, 228),
+            bg_dark: rgb(230, 241, 246),
             bg_highlight: BG_HIGHLIGHT,
-            bg_hover: rgb(208, 208, 208),
+            bg_hover: rgb(210, 229, 237),
             bg_terminal: BG,
 
             accent_user: FG_DARK,
@@ -74,7 +69,7 @@ impl Theme {
             text_primary: FG,
             text_secondary: FG_DARK,
 
-            gray_dim: rgb(165, 165, 165), // #a5a5a5 — slightly darker than FG_GUTTER
+            gray_dim: rgb(132, 160, 175),
             gray: COMMENT,
             gray_bright: DARK5,
 
@@ -85,21 +80,21 @@ impl Theme {
 
             fuzzy_accent: BLUE,
 
-            accent_plan: rgb(168, 120, 10), // #A8780A — deep golden
+            accent_plan: rgb(145, 101, 0),
 
-            accent_verify: rgb(120, 80, 160), // deep violet (readable on light bg)
+            accent_verify: rgb(112, 72, 181),
 
-            accent_remember: rgb(76, 175, 80), // #4CAF50 — Material Design green (readable on light bg)
+            accent_remember: rgb(8, 122, 89),
 
-            selection_border: rgb(185, 185, 190),
-            prompt_border: rgb(200, 200, 205), // #C8C8CD — dimmer prompt chrome
-            prompt_border_active: rgb(165, 165, 175), // #A5A5AF — darker (more apparent) when focused
-            hover_border: rgb(212, 212, 216),
+            selection_border: rgb(116, 163, 186),
+            prompt_border: rgb(165, 198, 213),
+            prompt_border_active: CYAN,
+            hover_border: rgb(196, 219, 229),
 
             accent_model: TEAL,
 
             scrollbar_bg: BG_STORM_DARK,
-            scrollbar_fg: BG_HIGHLIGHT,
+            scrollbar_fg: rgb(184, 208, 220),
 
             diff_delete_bg: RED_LIGHT,
             diff_delete_fg: RED,
@@ -108,7 +103,7 @@ impl Theme {
             diff_equal_fg: COMMENT,
             diff_gutter_fg: COMMENT,
 
-            bg_visual: rgb(198, 198, 198),
+            bg_visual: rgb(198, 222, 232),
 
             paste_bg: BG_HIGHLIGHT,
             paste_fg: FG_DARK,
@@ -130,9 +125,9 @@ impl Theme {
             md_task_checked: GREEN,
             md_task_unchecked: FG_DARK,
             md_muted: COMMENT,
-            md_code_bg: rgb(228, 228, 228),
+            md_code_bg: rgb(230, 241, 246),
             md_text: FG_DARK,
-            link_fg: BLUE, // #2F64D2 -- deep blue for light bg
+            link_fg: BLUE,
         }
     }
 }

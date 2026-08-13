@@ -9,7 +9,7 @@ fn grok_home_override_path_helpers() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let grok_home = tmp.path().to_path_buf();
     unsafe {
-        std::env::set_var("GROK_HOME", &grok_home);
+        std::env::set_var("WHALE_HOME", &grok_home);
     }
 
     assert_eq!(
@@ -18,24 +18,24 @@ fn grok_home_override_path_helpers() {
     );
     assert_eq!(
         xai_grok_pager::util::display_grok_home_prefix(),
-        "$GROK_HOME"
+        "$WHALE_HOME"
     );
     assert_eq!(
         xai_grok_pager::util::display_user_grok_path("config.toml"),
-        "$GROK_HOME/config.toml"
+        "$WHALE_HOME/config.toml"
     );
 
     let memory_path = grok_home.join("memory/MEMORY.md");
     assert_eq!(
         xai_grok_pager::util::abbreviate_path(&memory_path.display().to_string()),
-        "$GROK_HOME/memory/MEMORY.md"
+        "$WHALE_HOME/memory/MEMORY.md"
     );
 
     // Copy-toast paths follow the same abbreviation convention, so a custom
-    // $GROK_HOME outside $HOME still displays short.
+    // $WHALE_HOME outside $HOME still displays short.
     assert_eq!(
         xai_grok_pager::clipboard::display_copy_path(&grok_home.join("last-copy.txt")),
-        "$GROK_HOME/last-copy.txt"
+        "$WHALE_HOME/last-copy.txt"
     );
 
     assert!(xai_grok_pager::util::is_under_user_grok_home(&memory_path));
@@ -52,7 +52,7 @@ fn disk_usage_run_creates_no_grok_home() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let ghost = tmp.path().join("ghost-home");
     unsafe {
-        std::env::set_var("GROK_HOME", &ghost);
+        std::env::set_var("WHALE_HOME", &ghost);
     }
 
     for json in [false, true] {

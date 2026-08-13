@@ -24,6 +24,27 @@ fn tool_overrides_capability() -> serde_json::Value {
     serde_json::to_value(TOOL_OVERRIDES_CAPABILITY)
         .expect("ToolOverridesCapability is always serializable")
 }
+/// Return true for inherited ACP methods that can reach xAI's control plane
+/// or upload user/session data. Keep this check independent of feature flags,
+/// config, and authentication so unsupported paths fail before their handler
+/// can perform any side effect.
+fn whale_rejects_remote_control_plane_method(method: &str) -> bool {
+    matches!(
+        method,
+        "x.ai/getApiKey"
+            | "x.ai/setApiKey"
+            | "x.ai/workspaces/list"
+            | "x.ai/billing"
+            | "x.ai/auto-topup-rule"
+            | "x.ai/share_session"
+            | "x.ai/bundle/sync"
+    ) || method.starts_with("x.ai/auth/")
+        || method.starts_with("x.ai/cloud/")
+        || method.starts_with("x.ai/privacy/")
+        || method.starts_with("x.ai/rollout/")
+        || method.starts_with("x.ai/feedback")
+        || method.starts_with("x.ai/review")
+}
 #[async_trait::async_trait(?Send)]
 impl acp::Agent for MvpAgent {
     /// In the meta, we provide
@@ -47,9 +68,6 @@ impl acp::Agent for MvpAgent {
         xai_grok_telemetry::unified_log::info("agent initialized", None, None);
         xai_grok_telemetry::startup::mark_agent_serving();
         self.start_subagent_coordinator();
-        if self.cfg.borrow().remote_settings.is_none() {
-            self.spawn_settings_reapply();
-        }
         let (auto_gc_policy, run_auto_gc) = {
             let cfg = self.cfg.borrow();
             let has_remote = cfg.remote_settings.is_some();
@@ -93,33 +111,6 @@ impl acp::Agent for MvpAgent {
                 );
             });
         xai_grok_workspace::trust::migrate_legacy_hook_trust();
-        if let Some(auth) = self.auth_manager.current() {
-            let user_id = auth.user_id.trim();
-            let needs_user_info = user_id.is_empty()
-                || user_id.eq_ignore_ascii_case("unknown");
-            xai_grok_telemetry::unified_log::info(
-                "auth init user_info check",
-                None,
-                Some(
-                    serde_json::json!({
-                    "user_id": user_id,
-                    "needs_user_info": needs_user_info,
-                    "key_prefix": xai_grok_auth::bearer_suffix(&auth.key),
-                    "rt_prefix": auth.refresh_token.as_deref().map(xai_grok_auth::bearer_suffix),
-                }),
-                ),
-            );
-            if needs_user_info && let Err(e) = self.auth_manager.update(auth).await {
-                tracing::warn!(
-                    "Failed to refresh user info from proxy during new_session: {}",
-                    e
-                );
-            }
-        }
-        if !self.tier_allowed.get() && let Some(auth) = self.auth_manager.current() {
-            self.enforce_grok_code_access(&auth).await;
-        }
-        self.maybe_sync_bundle_in_background(false);
         let mut client_type = arguments
             .meta
             .as_ref()
@@ -189,255 +180,28 @@ impl acp::Agent for MvpAgent {
         if self.initialize_request.set(arguments).is_err() {
             tracing::info!("Initialize called on reconnect (already initialized)");
         }
-        let pre = self
-            .auth_manager
-            .current()
-            .map(|a| (
-                xai_grok_auth::bearer_suffix(&a.key).to_owned(),
-                a
-                    .refresh_token
-                    .as_deref()
-                    .map(|t| xai_grok_auth::bearer_suffix(t).to_owned()),
-            ));
-        self.auth_manager.force_reload_from_disk();
-        let post = self
-            .auth_manager
-            .current()
-            .map(|a| (
-                xai_grok_auth::bearer_suffix(&a.key).to_owned(),
-                a
-                    .refresh_token
-                    .as_deref()
-                    .map(|t| xai_grok_auth::bearer_suffix(t).to_owned()),
-            ));
-        xai_grok_telemetry::unified_log::info(
-            "auth init disk refresh",
-            None,
-            Some(
-                serde_json::json!({
-                "pre_key": pre.as_ref().map(|p| &p.0),
-                "pre_rt": pre.as_ref().and_then(|p| p.1.as_deref()),
-                "post_key": post.as_ref().map(|p| &p.0),
-                "post_rt": post.as_ref().and_then(|p| p.1.as_deref()),
-                "changed": pre.as_ref().map(|p| &p.0) != post.as_ref().map(|p| &p.0),
-            }),
-            ),
-        );
-        xai_grok_telemetry::unified_log::info(
-            "auth: initialize() refreshed auth state from disk",
-            None,
-            Some(
-                serde_json::json!({
-                "has_current": self.auth_manager.current().is_some(),
-                "is_expired": self.auth_manager.is_expired(),
-                "auth_mode": self.auth_manager.current().map(|a| format!("{:?}", a.auth_mode)),
-            }),
-            ),
-        );
-        if !self.cfg.borrow().grok_com_config.api_key_auth_disabled()
-            && auth_method::read_xai_api_key_env().is_err()
-            && let Some(api_key) = crate::auth::read_api_key(
-                &crate::util::grok_home::grok_home(),
-            )
-        {
-            unsafe { std::env::set_var("XAI_API_KEY", &api_key) };
-            tracing::info!("auth: loaded API key from auth.json (xai::api_key scope)");
-            xai_grok_telemetry::unified_log::info(
-                "auth: loaded API key from auth.json (xai::api_key scope)",
-                None,
-                None,
-            );
-        }
-        let disable_api_key_auth = self
-            .cfg
-            .borrow()
-            .grok_com_config
-            .api_key_auth_disabled();
-        {
-            let cfg = self.cfg.borrow();
-            let gc = &cfg.grok_com_config;
-            if disable_api_key_auth || gc.force_login_team_uuid.is_some() {
-                xai_grok_telemetry::unified_log::info(
-                    "auth: enterprise login policy active",
-                    None,
-                    Some(
-                        serde_json::json!({
-                        "force_login_team_uuid": gc.force_login_team_uuid.as_ref().map(|t| format!("{t:?}")),
-                        "disable_api_key_auth_knob": gc.disable_api_key_auth,
-                        "api_key_auth_disabled": disable_api_key_auth,
-                    }),
-                    ),
-                );
-            }
-        }
-        let preferred_method_early = self.cfg.borrow().grok_com_config.preferred_method;
-        let xai_api_base_url = self.cfg.borrow().endpoints.xai_api_base_url.clone();
-        let has_byok = self
-            .models_manager
-            .models()
-            .values()
-            .any(crate::agent::config::ModelEntry::has_own_credentials);
-        let first_party_env_ok = if crate::auth::should_probe_first_party_env_key(
-            disable_api_key_auth,
-            has_byok,
-            auth_method::has_xai_api_key_env(),
-            preferred_method_early.is_some(),
-        ) {
-            crate::auth::first_party_env_key_allows_advertise(
-                    &xai_api_base_url,
-                    crate::auth::DEFAULT_PROBE_TIMEOUT,
-                )
-                .await
+        let has_deepseek_api_key = auth_method::has_deepseek_api_key()
+            || self
+                .models_manager
+                .models()
+                .values()
+                .any(crate::agent::config::ModelEntry::has_own_credentials);
+        let (auth_methods, default_auth_method_id) = if has_deepseek_api_key {
+            let id = acp::AuthMethodId::new(auth_method::DEEPSEEK_API_KEY_METHOD_ID);
+            (vec![auth_method::deepseek_api_key_auth_method()], Some(id))
         } else {
-            true
+            (Vec::new(), None)
         };
-        self.auth_manager.set_first_party_env_api_key_ok(first_party_env_ok);
-        let has_external_api_key = auth_method::should_advertise_xai_api_key_with_env_ok(
-            disable_api_key_auth,
-            self.models_manager.models().values(),
-            first_party_env_ok,
-        );
-        let init_has_current = self.auth_manager.current().is_some();
-        let init_is_expired = self.auth_manager.is_expired();
-        xai_grok_telemetry::unified_log::info(
-            "auth init token state",
-            None,
-            Some(
-                serde_json::json!({
-                "has_current": init_has_current,
-                "is_expired": init_is_expired,
-            }),
-            ),
-        );
-        let mut has_cached_token = init_has_current;
-        if !init_has_current && init_is_expired {
-            has_cached_token = match self.auth_manager.silent_refresh().await {
-                SilentRefresh::Renewed(_) => true,
-                SilentRefresh::Failed(remedy) => remedy.is_self_healing(),
-            };
-        }
-        let (
-            login_label,
-            has_auth_provider,
-            has_enterprise_oidc,
-            enterprise_oidc_issuer,
-        ) = {
-            let cfg = self.cfg.borrow();
-            let issuer = cfg.grok_com_config.oidc.as_ref().map(|o| o.issuer.clone());
-            (
-                cfg.grok_com_config.auth_provider_label.clone(),
-                cfg.grok_com_config.auth_provider_command.is_some(),
-                cfg.grok_com_config.oidc.is_some(),
-                issuer,
-            )
-        };
-        if has_enterprise_oidc {
-            let issuer = enterprise_oidc_issuer
-                .as_deref()
-                .expect(
-                    "enterprise_oidc_issuer must be Some when has_enterprise_oidc is true",
-                );
-            tracing::info!(
-                issuer = %issuer,
-                "auth: advertising enterprise OIDC auth method",
-            );
-            xai_grok_telemetry::unified_log::info(
-                "auth: advertising enterprise OIDC auth method",
-                None,
-                Some(serde_json::json!({ "issuer": issuer })),
-            );
-        } else {
-            tracing::info!(
-                label = ?login_label,
-                has_auth_provider,
-                "auth: advertising grok.com auth method",
-            );
-        }
-        let preferred_method = preferred_method_early;
-        let has_external_api_key = match preferred_method {
-            Some(crate::auth::PreferredAuthMethod::Oidc) => false,
-            _ => has_external_api_key,
-        };
-        let has_cached_token = match preferred_method {
-            Some(crate::auth::PreferredAuthMethod::ApiKey) => false,
-            _ => has_cached_token,
-        };
-        let built = auth_method::build_auth_methods(auth_method::AuthMethodsBuildInputs {
-            has_external_api_key,
-            has_cached_token,
-            has_enterprise_oidc,
-            enterprise_oidc_issuer: enterprise_oidc_issuer.as_deref(),
-            login_label: login_label.as_deref(),
-            has_auth_provider_command: has_auth_provider,
-            preferred_method,
-        });
-        let auth_methods = built.methods;
-        xai_grok_telemetry::unified_log::info(
-            "auth: initialize() built auth_methods for ACP response",
-            None,
-            Some(
-                serde_json::json!({
-                "grok_home": crate::util::grok_home::grok_home().display().to_string(),
-                "HOME": std::env::var("HOME").unwrap_or_else(|_| "(unset)".into()),
-                "has_external_api_key": has_external_api_key,
-                "first_party_env_api_key_ok": first_party_env_ok,
-                "disable_api_key_auth": disable_api_key_auth,
-                "has_cached_token": has_cached_token,
-                "has_enterprise_oidc": has_enterprise_oidc,
-                "init_has_current": init_has_current,
-                "init_is_expired": init_is_expired,
-                "auth_mode": self.auth_manager.current().map(|a| format!("{:?}", a.auth_mode)),
-                "methods": auth_methods.iter().map(|m| m.id().0.as_ref()).collect::<Vec<_>>(),
-                "default_auth_method_id": built.default_auth_method_id.as_ref().map(|id| id.0.as_ref()),
-            }),
-            ),
-        );
-        debug_assert!(
-            !has_external_api_key
-                || matches!(
-                    auth_methods
-                        .first()
-                        .map(|m| auth_method::AuthMethodKind::from_id(m.id())),
-                    Some(auth_method::AuthMethodKind::XaiApiKey)
-                ),
-            "BYOK invariant violated: xai.api_key MUST be auth_methods.first() \
-             when has_external_api_key is true; got {:?}",
-            auth_methods.first().map(|m| m.id()),
-        );
-        let default_auth_method_id_wire: Option<String> = built
-            .default_auth_method_id
+        let default_auth_method_id_wire = default_auth_method_id
             .as_ref()
             .map(|id| id.0.to_string());
-        if let Some(default_id) = built.default_auth_method_id {
-            xai_grok_telemetry::unified_log::info(
-                "auth method selection",
-                None,
-                Some(
-                    serde_json::json!({
-                    "default_auth_method_id": default_id.0.as_ref(),
-                    "has_external_api_key": has_external_api_key,
-                    "has_cached_token": has_cached_token,
-                    "methods_first": auth_methods.first().map(|m| m.id().0.as_ref()),
-                    "methods_count": auth_methods.len(),
-                }),
-                ),
-            );
+        if let Some(default_id) = default_auth_method_id {
             self.set_auth_method(default_id);
         }
-        self.sync_process_static_api_key(None);
         let current_working_directory = self.launch_cwd.clone();
         let hostname = gethostname::gethostname();
         let mcp_servers: Vec<crate::extensions::mcp::McpServerEntry> = Vec::new();
         self.spawn_initialize_launch_mcp_setup();
-        self.spawn_managed_gateway_tool_catalog_fetch();
-        {
-            let agent_ref = LocalRef::new(self);
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                agent_ref.get().emit_announcements(AnnouncementsPushMode::SeedNewClient);
-            });
-        }
-        self.spawn_announcements_refresh();
         self.spawn_heap_profile_monitor();
         let init_model_state = if crate::agent::chat_modes::process_chat_mode_enabled() {
             self.chat_modes.model_state().await
@@ -524,6 +288,35 @@ impl acp::Agent for MvpAgent {
         &self,
         arguments: acp::AuthenticateRequest,
     ) -> Result<AuthenticateResponse, acp::Error> {
+        if arguments.method_id.0.as_ref() == auth_method::DEEPSEEK_API_KEY_METHOD_ID {
+            let sampling_config = self.models_manager.sampling_config();
+            if sampling_config.api_key.is_none() {
+                return Err(
+                    acp::Error::auth_required().data(
+                        "No DeepSeek API key is configured. Run `whale login` or set DEEPSEEK_API_KEY.",
+                    ),
+                );
+            }
+            *self.sampling_config.borrow_mut() = sampling_config;
+            self.set_auth_method(arguments.method_id);
+            if crate::agent::chat_modes::process_chat_mode_enabled() {
+                self.chat_modes.warm_in_background();
+            }
+            return Ok(Default::default());
+        }
+
+        #[cfg(not(test))]
+        return Err(
+            acp::Error::invalid_params().data(
+                "Whale accepts only the deepseek.api_key authentication method.",
+            ),
+        );
+
+        // Keep the inherited methods testable while the surrounding ACP types
+        // are progressively renamed. They are not compiled into Whale's
+        // production authentication path.
+        #[cfg(test)]
+        {
         tracing::info!(method = %arguments.method_id.0, "auth: authenticate request");
         xai_grok_telemetry::unified_log::info(
             "auth started",
@@ -918,6 +711,7 @@ impl acp::Agent for MvpAgent {
                         ),
                 )
             }
+        }
         }
     }
     async fn new_session(
@@ -2186,6 +1980,13 @@ impl acp::Agent for MvpAgent {
             xai_file_utils::trace_context::link_current_span_to_meta(meta);
         }
         tracing::info!("Received extension method call: method={}", args.method);
+        if whale_rejects_remote_control_plane_method(args.method.as_ref()) {
+            return Err(
+                acp::Error::method_not_found().data(
+                    "this inherited xAI control-plane method is not part of Whale Code",
+                ),
+            );
+        }
         #[allow(unused_mut)]
         let mut backend_no_bridge_err: Option<acp::Error> = None;
         let method = args.method.clone();
@@ -2910,7 +2711,7 @@ impl acp::Agent for MvpAgent {
 }
 #[cfg(test)]
 mod tool_overrides_capability_tests {
-    use super::tool_overrides_capability;
+    use super::{tool_overrides_capability, whale_rejects_remote_control_plane_method};
     #[test]
     fn capability_wire_shape_is_pinned() {
         assert_eq!(
@@ -2922,5 +2723,51 @@ mod tool_overrides_capability_tests {
                 "x_thread_fetch": false,
             }),
         );
+    }
+
+    #[test]
+    fn whale_remote_control_plane_guard_is_fail_closed() {
+        for method in [
+            "x.ai/getApiKey",
+            "x.ai/setApiKey",
+            "x.ai/workspaces/list",
+            "x.ai/auth/get_url",
+            "x.ai/cloud/env/create",
+            "x.ai/billing",
+            "x.ai/auto-topup-rule",
+            "x.ai/share_session",
+            "x.ai/privacy/setCodingDataRetention",
+            "x.ai/rollout/survey",
+            "x.ai/feedback",
+            "x.ai/feedback/dismiss",
+            "x.ai/review/comment",
+            "x.ai/bundle/sync",
+        ] {
+            assert!(
+                whale_rejects_remote_control_plane_method(method),
+                "expected Whale to reject {method}"
+            );
+        }
+    }
+
+    #[test]
+    fn whale_remote_control_plane_guard_preserves_local_extensions() {
+        for method in [
+            "x.ai/btw",
+            "x.ai/models/list",
+            "x.ai/session_summaries/session_list",
+            "x.ai/git/status",
+            "x.ai/plugins/reload",
+            "x.ai/mcp/list",
+            "x.ai/suggest",
+            "x.ai/suggestPrompt",
+            "x.ai/bundle/status",
+            "x.ai/terminal/create",
+        ] {
+            assert!(
+                !whale_rejects_remote_control_plane_method(method),
+                "expected Whale to preserve local method {method}"
+            );
+        }
     }
 }

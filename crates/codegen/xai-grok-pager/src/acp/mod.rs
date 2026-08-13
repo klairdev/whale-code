@@ -718,7 +718,7 @@ async fn eager_auth_or_login_fallback(
             // already preferred them — do not auto-open browser login.
             let has_api_key = auth_methods
                 .iter()
-                .any(|m| AuthMethodKind::from_id(m.id()) == AuthMethodKind::XaiApiKey);
+                .any(|m| AuthMethodKind::from_id(m.id()).is_api_key());
             if has_api_key {
                 return (false, login_label, login_method_id, auth_start_mode, None);
             }
@@ -959,7 +959,7 @@ mod tests {
 
     /// CROSS-CRATE REGRESSION GUARD:
     ///
-    /// Enterprise/BYOK configs (e.g. an enterprise `~/.grok/config.toml` with a
+    /// Enterprise/BYOK configs (e.g. an enterprise `~/.whale/config.toml` with a
     /// `[model.*]` table containing `env_key = "ANTHROPIC_AUTH_TOKEN"`) MUST
     /// NOT send the user to the login screen at startup.
     ///

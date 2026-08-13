@@ -4,7 +4,7 @@
 //! 1. Install a local plugin (full copy into `installed-plugins/`).
 //! 2. Add a new agent only on the **live** source tree.
 //! 3. Start a headless session — startup must re-copy trusted/user-home locals.
-//! 4. Smoke-validate session JSON under `$GROK_HOME/sessions/` after exit.
+//! 4. Smoke-validate session JSON under `$WHALE_HOME/sessions/` after exit.
 //!
 //! Requires a built `grok` binary (`GROK_BINARY` or cargo-built pager) for the
 //! ignored headless test.
@@ -114,9 +114,9 @@ fn trusted_local_refresh_surfaces_new_agent_via_discovery() {
     // symlink (macOS `/var` -> `/private/var`).
     let home_tmp = TempDir::new().unwrap();
     let home = dunce::canonicalize(home_tmp.path()).unwrap();
-    let grok_home = home.join(".grok");
+    let grok_home = home.join(".whale");
     let _home_guard = EnvVarGuard::set("HOME", &home);
-    let _grok_guard = EnvVarGuard::set("GROK_HOME", &grok_home);
+    let _grok_guard = EnvVarGuard::set("WHALE_HOME", &grok_home);
 
     // Live source: a user-home local plugin (mirrors a `~/.claude` local tree).
     let source = home
@@ -214,7 +214,7 @@ async fn headless_session_refreshes_trusted_local_plugin_and_writes_session_json
     // symlink (macOS `/var` -> `/private/var`).
     let home_tmp = TempDir::new().unwrap();
     let home = dunce::canonicalize(home_tmp.path()).unwrap();
-    let grok_home = home.join(".grok");
+    let grok_home = home.join(".whale");
     std::fs::create_dir_all(&grok_home).unwrap();
 
     let source = home
@@ -228,7 +228,7 @@ async fn headless_session_refreshes_trusted_local_plugin_and_writes_session_json
     // is only for the in-process post-run discovery assertion (which resolves the
     // registry via grok_home()). `#[serial]` keeps it from racing other tests.
     let _home_guard = EnvVarGuard::set("HOME", &home);
-    let _grok_guard = EnvVarGuard::set("GROK_HOME", &grok_home);
+    let _grok_guard = EnvVarGuard::set("WHALE_HOME", &grok_home);
 
     let mut registry = InstallRegistry::empty(grok_home.join("installed-plugins"));
     let installed = register_local_install(&mut registry, &source);
@@ -257,7 +257,7 @@ async fn headless_session_refreshes_trusted_local_plugin_and_writes_session_json
     sandbox
         .set_env("HOME", &home)
         .set_env("USERPROFILE", &home)
-        .set_env("GROK_HOME", &grok_home);
+        .set_env("WHALE_HOME", &grok_home);
 
     let result = run_headless_in_sandbox(cmd, sandbox).await;
     assert_headless_success(

@@ -186,6 +186,7 @@ impl MvpAgent {
     }
     /// Remove a session without finalizing; it stays resumable on disk.
     pub(crate) fn remove_session(&self, id: &acp::SessionId) {
+        crate::agent::orchestration_limits::clear_whale_session_subagent_limits(id.0.as_ref());
         let _ = self
             .subagent_event_tx
             .send(xai_grok_tools::implementations::grok_build::task::types::SubagentEvent::TeardownSession {

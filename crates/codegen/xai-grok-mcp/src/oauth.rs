@@ -49,7 +49,7 @@ const AUTH_LOCK_WAIT: std::time::Duration =
 // (multiple async tasks / sessions) and across separate processes (leader
 // mode disabled, multiple `grok` invocations).
 //
-// Layer 1 (cross-process): filesystem lock at $GROK_HOME/mcp_auth_{safe_name}.lock
+// Layer 1 (cross-process): filesystem lock at $WHALE_HOME/mcp_auth_{safe_name}.lock
 // Layer 2 (in-process):    watch channel so only one task runs the flow
 // ---------------------------------------------------------------------------
 

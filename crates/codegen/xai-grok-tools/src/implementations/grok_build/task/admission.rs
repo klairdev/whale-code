@@ -104,27 +104,37 @@ impl Admission {
     }
 
     /// `running` is the session's live non-workflow child count.
+    #[cfg(test)]
     pub(super) fn admit(&self, request: &SubagentRequest, running: usize) -> AdmissionDecision {
+        self.admit_with_limit(request, running, self.limits.max_concurrent)
+    }
+
+    pub(super) fn admit_with_limit(
+        &self,
+        request: &SubagentRequest,
+        running: usize,
+        max_concurrent: usize,
+    ) -> AdmissionDecision {
         if request.owner.is_workflow() {
             // Workflow agents follow the run's own pool.
             return AdmissionDecision::Start;
         }
-        if self.has_capacity(running) {
+        if self.has_capacity_with_limit(running, max_concurrent) {
             AdmissionDecision::Start
         } else {
             match self.limits.behavior {
                 LimitBehavior::Queue => AdmissionDecision::Enqueue,
                 LimitBehavior::Fail => {
                     AdmissionDecision::Reject(AdmissionError::ConcurrentLimitReached {
-                        limit: self.limits.max_concurrent,
+                        limit: max_concurrent,
                     })
                 }
             }
         }
     }
 
-    pub(super) fn has_capacity(&self, running: usize) -> bool {
-        running < self.limits.max_concurrent
+    pub(super) fn has_capacity_with_limit(&self, running: usize, max_concurrent: usize) -> bool {
+        running < max_concurrent.max(1).min(self.limits.max_concurrent)
     }
 
     /// The one configured value; the coordinator must not re-read its config.

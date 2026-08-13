@@ -290,7 +290,7 @@ fn expired_external_credential_routes_to_the_provider_login_flow() {
     // SAFETY: the only other live threads are the mock runtime's HTTP workers,
     // which never read the process environment.
     unsafe {
-        std::env::set_var("GROK_HOME", grok_home.path());
+        std::env::set_var("WHALE_HOME", grok_home.path());
         std::env::set_var("GROK_CLI_CHAT_PROXY_BASE_URL", server.url());
         std::env::set_var("GROK_XAI_API_BASE_URL", server.url());
         std::env::set_var("GROK_MODELS_BASE_URL", server.url());

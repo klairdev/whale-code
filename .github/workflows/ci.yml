@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [whale/main, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  quality:
+    name: Quality and security boundaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libfontconfig1-dev libssl-dev
+
+      - name: Install pinned build helper
+        run: cargo install dotslash --locked --version 0.5.7
+
+      - name: Verify
+        run: scripts/verify.sh full
+
+  platform:
+    name: Package ${{ matrix.target }}
+    needs: quality
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            binary: target/release/whale
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: target/release/whale
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: target/release/whale
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            binary: target/release/whale
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            binary: target/release/whale.exe
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config libasound2-dev libdbus-1-dev \
+            libfontconfig1-dev libssl-dev
+
+      - name: Install pinned build helper
+        run: cargo install dotslash --locked --version 0.5.7
+
+      - name: Build release binary
+        run: cargo build -p xai-grok-pager-bin --release --locked
+
+      - name: Verify macOS binary signature structure
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --sign - "${{ matrix.binary }}"
+          codesign --verify --strict "${{ matrix.binary }}"
+
+      - name: Package Unix release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: scripts/package-release.sh "${{ matrix.binary }}" "${{ matrix.target }}" dist
+
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/package-release.ps1 -Binary "${{ matrix.binary }}" -Target "${{ matrix.target }}" -OutputDir dist
+
+      - name: Upload package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: whale-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

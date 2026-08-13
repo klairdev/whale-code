@@ -228,10 +228,10 @@ impl WorktreeDb {
             .with_context(|| format!("failed to set journal mode {}", mode.as_str()))
     }
 
-    /// Open the default DB at `~/.grok/worktrees.db`.
+    /// Open the default DB at `~/.whale/worktrees.db`.
     ///
-    /// Discovers grok home via `$GROK_HOME`, falling back to the canonicalized
-    /// `$HOME/.grok` (matching `xai_grok_config::grok_home`).
+    /// Discovers grok home via `$WHALE_HOME`, falling back to the canonicalized
+    /// `$HOME/.whale` (matching `xai_grok_config::grok_home`).
     /// Path is resolved fresh each call (~1µs env var read) to support
     /// test overrides. Each call opens its own connection — callers in hot
     /// paths should cache the `WorktreeDb` instance.
@@ -467,15 +467,16 @@ pub fn now_epoch_secs() -> i64 {
 }
 
 pub fn resolve_grok_home() -> Result<PathBuf> {
-    if let Ok(v) = std::env::var("GROK_HOME") {
+    if let Ok(v) = std::env::var("WHALE_HOME") {
         return Ok(PathBuf::from(v));
     }
-    let home = PathBuf::from(std::env::var("HOME").context("neither $GROK_HOME nor $HOME is set")?);
+    let home =
+        PathBuf::from(std::env::var("HOME").context("neither $WHALE_HOME nor $HOME is set")?);
     // Canonicalize the home dir so worktree paths share the same physical .grok
     // tree as trust/hooks even when it is symlinked. The dunce canonicalization
     // must stay in sync with xai_grok_config::default_grok_home();
     // home resolution deliberately differs ($HOME here vs std::env::home_dir()).
-    Ok(dunce::canonicalize(&home).unwrap_or(home).join(".grok"))
+    Ok(dunce::canonicalize(&home).unwrap_or(home).join(".whale"))
 }
 
 /// Serializes tests that mutate the process-global `GROK_HOME` env var so they
@@ -515,8 +516,8 @@ impl GrokHomeFixture {
         // until GROK_HOME points here); set_journal_mode's retry is the actual
         // race fix.
         let _ = WorktreeDb::open(&home);
-        let prev = std::env::var_os("GROK_HOME");
-        unsafe { std::env::set_var("GROK_HOME", &home) };
+        let prev = std::env::var_os("WHALE_HOME");
+        unsafe { std::env::set_var("WHALE_HOME", &home) };
         Self {
             _lock: lock,
             prev,
@@ -531,8 +532,8 @@ impl Drop for GrokHomeFixture {
     fn drop(&mut self) {
         unsafe {
             match self.prev.take() {
-                Some(p) => std::env::set_var("GROK_HOME", p),
-                None => std::env::remove_var("GROK_HOME"),
+                Some(p) => std::env::set_var("WHALE_HOME", p),
+                None => std::env::remove_var("WHALE_HOME"),
             }
         }
     }

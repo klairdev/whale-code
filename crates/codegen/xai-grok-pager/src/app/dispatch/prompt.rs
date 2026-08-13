@@ -497,6 +497,7 @@ pub(super) fn dispatch_send_prompt_inner(
     // through (shell/ACP commands depend on that).
     if !literal
         && trimmed.starts_with('/')
+        && agent.billing_surface_visible
         && let Some(invocation) = crate::slash::parse_invocation(trimmed)
         && agent
             .prompt
@@ -1445,7 +1446,7 @@ pub(super) fn handle_prompt_response(
                 // title into the body automatically.
                 let notif_title = session_name
                     .map(|s| s.to_string())
-                    .unwrap_or_else(|| "Grok".into());
+                    .unwrap_or_else(|| "Whale".into());
 
                 app.deferred_notification = Some((
                     NotificationEvent {

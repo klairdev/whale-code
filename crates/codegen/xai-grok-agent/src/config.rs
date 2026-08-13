@@ -1,4 +1,4 @@
-//! Agent definition types — parsed from `.grok/agents/*.md` files.
+//! Agent definition types — parsed from `.whale/agents/*.md` files.
 use crate::error::AgentBuildError;
 use crate::prompt::context::TemplateOverride;
 use crate::prompt::user_message::UserMessageTemplate;
@@ -390,6 +390,22 @@ fn plan_toolset() -> ToolServerConfig {
         behavior_preset: None,
     }
 }
+/// Verification toolset — repository inspection plus command execution, with
+/// no first-class file mutation tools. The capability filter is also set to
+/// `execute` on the built-in agent as a second boundary.
+fn verification_toolset() -> ToolServerConfig {
+    ToolServerConfig {
+        tools: vec![
+            bash_tool_config(),
+            (&grok_build::ReadFileTool).into(),
+            (&grok_build::ListDirTool).into(),
+            (&grok_build::GrepTool).into(),
+            kill_task_tool_config(),
+            task_output_tool_config(),
+        ],
+        behavior_preset: None,
+    }
+}
 /// Grok Build + plan mode toolset.
 ///
 /// Extends the default `grok-build` toolset with plan mode tools:
@@ -673,8 +689,8 @@ where
 /// are defined in exactly one place. The enum covers all built-in
 /// agents for centralized name management and `by_name()` dispatch.
 ///
-/// `subagent_variants()` returns only the 3 that are exposed to the LLM
-/// via the `TaskTool` description. The remaining 6 are top-level agent
+/// `subagent_variants()` returns only the 6 that are exposed to the LLM
+/// via the `TaskTool` description. The remaining 9 are top-level agent
 /// profiles resolvable by name but not advertised as subagent types.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Display, EnumString, EnumIter, AsRefStr, IntoStaticStr,
@@ -691,6 +707,9 @@ pub enum BuiltinAgentName {
     GeneralPurpose,
     Explore,
     Plan,
+    WhaleReviewer,
+    WhaleTest,
+    WhaleSecurity,
     BrowserUse,
     #[strum(serialize = "grok-build-orchestrator")]
     GrokBuildOrchestrator,
@@ -720,13 +739,23 @@ impl BuiltinAgentName {
             Self::GeneralPurpose => AgentDefinition::general_purpose(),
             Self::Explore => AgentDefinition::explore(),
             Self::Plan => AgentDefinition::plan(),
+            Self::WhaleReviewer => AgentDefinition::whale_reviewer(),
+            Self::WhaleTest => AgentDefinition::whale_test(),
+            Self::WhaleSecurity => AgentDefinition::whale_security(),
             Self::BrowserUse => AgentDefinition::browser_use(),
             Self::GrokBuildOrchestrator => AgentDefinition::grok_build_orchestrator(),
         }
     }
     /// Built-in agents available as subagents via the Task tool.
     pub fn subagent_variants() -> &'static [Self] {
-        &[Self::GeneralPurpose, Self::Explore, Self::Plan]
+        &[
+            Self::GeneralPurpose,
+            Self::Explore,
+            Self::Plan,
+            Self::WhaleReviewer,
+            Self::WhaleTest,
+            Self::WhaleSecurity,
+        ]
     }
 }
 /// Portable agent identity — parsed from .grok/agents/*.md.
@@ -898,9 +927,9 @@ fn default_prompt_mode() -> PromptMode {
 pub enum AgentScope {
     /// .grok/agents/ (project-level, highest priority)
     Project,
-    /// ~/.grok/agents/ (user-level)
+    /// ~/.whale/agents/ (user-level)
     User,
-    /// ~/.grok/bundled/agents/ (lowest-priority bundled cache)
+    /// ~/.whale/bundled/agents/ (lowest-priority bundled cache)
     Bundled,
     /// Built-in agent (e.g., default_grok_build(), browser_use()).
     #[default]
@@ -1127,11 +1156,11 @@ where
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
 pub enum MemoryScope {
-    /// `~/.grok/agent-memory/<name>/`
+    /// `~/.whale/agent-memory/<name>/`
     User,
-    /// `<project>/.grok/agent-memory/<name>/`
+    /// `<project>/.whale/agent-memory/<name>/`
     Project,
-    /// `<project>/.grok/agent-memory-local/<name>/`
+    /// `<project>/.whale/agent-memory-local/<name>/`
     Local,
 }
 impl MemoryScope {
@@ -1154,12 +1183,12 @@ impl MemoryScope {
                 is_project_scoped: false,
             },
             Self::Project => ResolvedMemoryDir {
-                path: project_cwd.join(".grok/agent-memory").join(agent_name),
+                path: project_cwd.join(".whale/agent-memory").join(agent_name),
                 is_project_scoped: true,
             },
             Self::Local => ResolvedMemoryDir {
                 path: project_cwd
-                    .join(".grok/agent-memory-local")
+                    .join(".whale/agent-memory-local")
                     .join(agent_name),
                 is_project_scoped: true,
             },
@@ -1375,11 +1404,11 @@ impl AgentDefinition {
                 return scope;
             }
         }
-        if path_str.contains(".grok/agents/") || path_str.contains(".grok\\agents\\") {
+        if path_str.contains(".whale/agents/") || path_str.contains(".whale\\agents\\") {
             return AgentScope::Project;
         }
-        if path_str.contains(".grok/bundled/agents/")
-            || path_str.contains(".grok\\bundled\\agents\\")
+        if path_str.contains(".whale/bundled/agents/")
+            || path_str.contains(".whale\\bundled\\agents\\")
         {
             return AgentScope::Bundled;
         }
@@ -1616,6 +1645,53 @@ impl AgentDefinition {
             ..Self::base(BuiltinAgentName::Plan, "")
         }
     }
+    /// Independent reviewer — read-only and optimized for actionable findings.
+    pub fn whale_reviewer() -> Self {
+        Self {
+            description: "Independent correctness and maintainability reviewer.".to_owned(),
+            tool_config: explore_toolset(),
+            capability_mode: Some(xai_tool_types::SubagentCapabilityMode::ReadOnly),
+            permission_mode: PermissionMode::Plan,
+            effort: Some(Effort::Max),
+            prompt_body: Some(
+                "Act as an independent code reviewer. Trace changed behavior through callers, tests, error paths, and concurrency boundaries. Report only concrete, actionable findings with precise file locations and explain the failure scenario. Do not edit files. If no material finding survives scrutiny, say so plainly."
+                    .to_owned(),
+            ),
+            inherit_skills: false,
+            ..Self::base(BuiltinAgentName::WhaleReviewer, "")
+        }
+    }
+    /// Test specialist — can inspect and execute, but has no edit tool.
+    pub fn whale_test() -> Self {
+        Self {
+            description: "Build, test, lint, and regression verification specialist.".to_owned(),
+            tool_config: verification_toolset(),
+            capability_mode: Some(xai_tool_types::SubagentCapabilityMode::Execute),
+            effort: Some(Effort::High),
+            prompt_body: Some(
+                "Act as an independent verification specialist. Infer the strongest relevant checks from the repository, run focused checks before broad ones, and capture exact failures. Distinguish product defects from environment limitations. Do not modify source files or weaken tests to obtain a pass."
+                    .to_owned(),
+            ),
+            inherit_skills: false,
+            ..Self::base(BuiltinAgentName::WhaleTest, "")
+        }
+    }
+    /// Security specialist — static, read-only trust-boundary analysis.
+    pub fn whale_security() -> Self {
+        Self {
+            description: "Read-only trust-boundary and exploitability specialist.".to_owned(),
+            tool_config: explore_toolset(),
+            capability_mode: Some(xai_tool_types::SubagentCapabilityMode::ReadOnly),
+            permission_mode: PermissionMode::Plan,
+            effort: Some(Effort::Max),
+            prompt_body: Some(
+                "Act as an independent security reviewer. Map assets, trust boundaries, attacker-controlled inputs, privileged operations, and external effects. Trace source to sink before assigning severity. Report exploit prerequisites, impact, confidence, and the smallest durable mitigation. Do not edit files."
+                    .to_owned(),
+            ),
+            inherit_skills: false,
+            ..Self::base(BuiltinAgentName::WhaleSecurity, "")
+        }
+    }
     /// Browser Use agent definition.
     pub fn browser_use() -> Self {
         Self {
@@ -1847,6 +1923,9 @@ mod tests {
             | BuiltinAgentName::GeneralPurpose
             | BuiltinAgentName::Explore
             | BuiltinAgentName::Plan
+            | BuiltinAgentName::WhaleReviewer
+            | BuiltinAgentName::WhaleTest
+            | BuiltinAgentName::WhaleSecurity
             | BuiltinAgentName::Opencode
             | BuiltinAgentName::BrowserUse => false,
         }
@@ -2107,13 +2186,13 @@ description: Minimal agent
         let proj = MemoryScope::Project.resolve_dir("a", cwd);
         assert_eq!(
             proj.path,
-            std::path::PathBuf::from("/project/.grok/agent-memory/a")
+            std::path::PathBuf::from("/project/.whale/agent-memory/a")
         );
         assert!(proj.is_project_scoped);
         let local = MemoryScope::Local.resolve_dir("a", cwd);
         assert_eq!(
             local.path,
-            std::path::PathBuf::from("/project/.grok/agent-memory-local/a")
+            std::path::PathBuf::from("/project/.whale/agent-memory-local/a")
         );
         assert!(local.is_project_scoped);
     }
@@ -2324,7 +2403,7 @@ description: Test default tool config
         let bundled = tmp
             .path()
             .join("nested")
-            .join(".grok")
+            .join(".whale")
             .join("bundled")
             .join("agents")
             .join("bundled-agent.md");
@@ -2525,13 +2604,25 @@ description: Test default tool config
         for (s, expected) in [
             ("grok-build", BuiltinAgentName::GrokBuild),
             ("grok-build-concise", BuiltinAgentName::GrokBuildConcise),
+            ("grok-build-plan", BuiltinAgentName::GrokBuildPlan),
+            (
+                "grok-build-plan-no-subagents",
+                BuiltinAgentName::GrokBuildPlanNoSubagents,
+            ),
             ("grok-build-ask-user", BuiltinAgentName::GrokBuildAskUser),
             ("codex", BuiltinAgentName::Codex),
             ("opencode", BuiltinAgentName::Opencode),
             ("general-purpose", BuiltinAgentName::GeneralPurpose),
             ("explore", BuiltinAgentName::Explore),
             ("plan", BuiltinAgentName::Plan),
+            ("whale-reviewer", BuiltinAgentName::WhaleReviewer),
+            ("whale-test", BuiltinAgentName::WhaleTest),
+            ("whale-security", BuiltinAgentName::WhaleSecurity),
             ("browser-use", BuiltinAgentName::BrowserUse),
+            (
+                "grok-build-orchestrator",
+                BuiltinAgentName::GrokBuildOrchestrator,
+            ),
         ] {
             let parsed = BuiltinAgentName::from_str(s).unwrap();
             assert_eq!(parsed, expected, "from_str failed for: {s}");
@@ -2560,10 +2651,13 @@ description: Test default tool config
     #[test]
     fn test_builtin_agent_name_subagent_variants() {
         let variants = BuiltinAgentName::subagent_variants();
-        assert_eq!(variants.len(), 3);
+        assert_eq!(variants.len(), 6);
         assert!(variants.contains(&BuiltinAgentName::GeneralPurpose));
         assert!(variants.contains(&BuiltinAgentName::Explore));
         assert!(variants.contains(&BuiltinAgentName::Plan));
+        assert!(variants.contains(&BuiltinAgentName::WhaleReviewer));
+        assert!(variants.contains(&BuiltinAgentName::WhaleTest));
+        assert!(variants.contains(&BuiltinAgentName::WhaleSecurity));
     }
     #[test]
     fn test_all_builtins_have_inherit_model() {

@@ -202,7 +202,7 @@ pub async fn prompt_turn(
 fn set_test_env(grok_home: &std::path::Path, server_url: &str) {
     // SAFETY: the only live threads are the mock's HTTP workers, which never read env.
     unsafe {
-        std::env::set_var("GROK_HOME", grok_home);
+        std::env::set_var("WHALE_HOME", grok_home);
         std::env::set_var("GROK_CLI_CHAT_PROXY_BASE_URL", server_url);
         std::env::set_var("GROK_XAI_API_BASE_URL", server_url);
         std::env::set_var("XAI_API_KEY", "test-key-for-ci");

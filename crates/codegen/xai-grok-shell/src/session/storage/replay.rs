@@ -33,7 +33,7 @@ const TOTAL_TOKENS_KEY: &str = "totalTokens";
 const EVENT_ID_KEY: &str = "eventId";
 
 /// Optional location hints so child `updates.jsonl` lookup can skip a full
-/// `~/.grok/sessions` RelocationView scan.
+/// `~/.whale/sessions` RelocationView scan.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReplayPathHint<'a> {
     /// Parent session working directory; tried as

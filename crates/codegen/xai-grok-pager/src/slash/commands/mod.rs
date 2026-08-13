@@ -39,9 +39,11 @@ pub mod login;
 pub mod logout;
 pub mod loop_cmd;
 pub mod mcps;
+pub mod mission;
 pub mod model;
 pub mod multiline;
 pub mod new;
+pub mod orchestration_effort;
 pub mod personas;
 pub mod plan;
 pub mod plugin;
@@ -98,7 +100,8 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(screen_mode_switch::ScreenModeSwitchCommand::minimal()),
         Arc::new(screen_mode_switch::ScreenModeSwitchCommand::fullscreen()),
         Arc::new(model::ModelCommand),
-        Arc::new(effort::EffortCommand),
+        Arc::new(orchestration_effort::EffortCommand),
+        Arc::new(effort::ThinkingCommand),
         Arc::new(always_approve::AlwaysApproveCommand),
         Arc::new(auto::AutoCommand),
         Arc::new(multiline::MultilineCommand),
@@ -108,46 +111,37 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(plugin::PluginsCommand),
         Arc::new(plugin::MarketplaceCommand),
         Arc::new(plugin::SkillsCommand),
-        Arc::new(share::ShareCommand),
         Arc::new(session_info::SessionInfoCommand),
         Arc::new(rename::RenameCommand),
         Arc::new(dashboard::DashboardCommand),
         Arc::new(cd::CdCommand),
         Arc::new(theme::ThemeCommand),
-        Arc::new(feedback::FeedbackCommand),
-        Arc::new(announcements::AnnouncementsCommand),
         Arc::new(remember::RememberCommand),
         Arc::new(plan::PlanCommand),
         Arc::new(view_plan::ViewPlanCommand),
+        Arc::new(mission::MissionCommand::run()),
+        Arc::new(mission::MissionCommand::review()),
+        Arc::new(mission::MissionCommand::audit()),
+        Arc::new(mission::MissionCommand::swarm()),
+        Arc::new(mission::ProjectInitCommand),
         Arc::new(resume::ResumeCommand),
         Arc::new(mcps::McpsCommand),
         Arc::new(workflows::WorkflowsCommand),
         Arc::new(btw::BtwCommand),
         Arc::new(recap::RecapCommand),
         Arc::new(doctor::DoctorCommand),
-        Arc::new(voice::VoiceCommand),
         Arc::new(loop_cmd::LoopCommand),
-        Arc::new(imagine::ImagineCommand),
-        Arc::new(imagine_video::ImagineVideoCommand),
         Arc::new(timestamps::TimestampsCommand),
         Arc::new(timeline::TimelineCommand),
         Arc::new(toggle_mouse_reporting::ToggleMouseReportingCommand),
         Arc::new(settings_cmd::SettingsCommand),
-        Arc::new(privacy::PrivacyCommand),
         Arc::new(rewind::RewindCommand),
         Arc::new(jump::JumpCommand),
-        Arc::new(login::LoginCommand),
-        Arc::new(logout::LogoutCommand),
         Arc::new(import_claude::ImportClaudeCommand),
-        Arc::new(usage::UsageCommand),
         Arc::new(queue::QueueCommand),
         Arc::new(tasks::TasksCommand),
-        Arc::new(release_notes::ReleaseNotesCommand),
-        Arc::new(tutorial::TutorialCommand),
         Arc::new(config_agents::ConfigAgentsCommand),
         Arc::new(personas::PersonasCommand),
-        // Hidden easter egg: never listed, runs on bare `/gboom`.
-        Arc::new(gboom::GboomCommand),
         // Hidden diagnostic: never listed, toggles the scroll-debug HUD.
         Arc::new(scroll_debug::ScrollDebugCommand),
         // Debug toggles: always registered, listed only on debug binaries.
@@ -165,15 +159,15 @@ mod tests {
     /// Build a ModelState with two models for testing.
     fn sample_models() -> ModelState {
         let mut models = ModelState::default();
-        let id_fast = acp::ModelId::new(Arc::from("grok-4.5"));
+        let id_fast = acp::ModelId::new(Arc::from("deepseek-v4-flash"));
         models.available.insert(
             id_fast.clone(),
-            acp::ModelInfo::new(id_fast.clone(), "Grok 4.5".to_string()),
+            acp::ModelInfo::new(id_fast.clone(), "DeepSeek V4 Flash".to_string()),
         );
-        let id_pro = acp::ModelId::new(Arc::from("grok-4.3"));
+        let id_pro = acp::ModelId::new(Arc::from("deepseek-v4-pro"));
         models.available.insert(
             id_pro.clone(),
-            acp::ModelInfo::new(id_pro.clone(), "Grok 4.3".to_string()),
+            acp::ModelInfo::new(id_pro.clone(), "DeepSeek V4 Pro".to_string()),
         );
         models.current = Some(id_fast);
         models
@@ -357,10 +351,10 @@ mod tests {
         let models = sample_models();
         let mut ctx = make_ctx(&models);
         let cmd = model::ModelCommand;
-        let result = cmd.run(&mut ctx, "Grok 4.5");
+        let result = cmd.run(&mut ctx, "DeepSeek V4 Flash");
         match result {
             CommandResult::Action(Action::SetDefaultModel(id)) => {
-                assert_eq!(id.0.as_ref(), "grok-4.5");
+                assert_eq!(id.0.as_ref(), "deepseek-v4-flash");
             }
             other => panic!("expected Action(SetDefaultModel), got {other:?}"),
         }
@@ -370,10 +364,10 @@ mod tests {
         let models = sample_models();
         let mut ctx = make_ctx(&models);
         let cmd = model::ModelCommand;
-        let result = cmd.run(&mut ctx, "grok-4.3");
+        let result = cmd.run(&mut ctx, "deepseek-v4-pro");
         match result {
             CommandResult::Action(Action::SetDefaultModel(id)) => {
-                assert_eq!(id.0.as_ref(), "grok-4.3");
+                assert_eq!(id.0.as_ref(), "deepseek-v4-pro");
             }
             other => panic!("expected Action(SetDefaultModel), got {other:?}"),
         }
@@ -383,10 +377,10 @@ mod tests {
         let models = sample_models();
         let mut ctx = make_ctx(&models);
         let cmd = model::ModelCommand;
-        let result = cmd.run(&mut ctx, "grok 4.5");
+        let result = cmd.run(&mut ctx, "deepseek v4 flash");
         match result {
             CommandResult::Action(Action::SetDefaultModel(id)) => {
-                assert_eq!(id.0.as_ref(), "grok-4.5");
+                assert_eq!(id.0.as_ref(), "deepseek-v4-flash");
             }
             other => panic!("expected Action(SetDefaultModel), got {other:?}"),
         }
@@ -442,12 +436,13 @@ mod tests {
         assert!(
             items
                 .iter()
-                .any(|i| i.display.starts_with("Grok 4.5") && i.insert_text == "Grok 4.5")
+                .any(|i| i.display.starts_with("DeepSeek V4 Flash")
+                    && i.insert_text == "DeepSeek V4 Flash")
         );
         assert!(
             items
                 .iter()
-                .any(|i| i.display == "Grok 4.3" && i.insert_text == "Grok 4.3")
+                .any(|i| i.display == "DeepSeek V4 Pro" && i.insert_text == "DeepSeek V4 Pro")
         );
     }
     #[test]
@@ -579,12 +574,25 @@ mod tests {
         assert!(usage::UsageCommand.suggest_args(&ctx, "").is_none());
     }
     #[test]
-    fn usage_registered_in_builtin_commands() {
-        assert!(
-            CommandRegistry::new(builtin_commands())
-                .get("usage")
-                .is_some()
-        );
+    fn inherited_consumer_commands_are_not_registered() {
+        let registry = CommandRegistry::new(builtin_commands());
+        for command in [
+            "usage",
+            "cost",
+            "share",
+            "feedback",
+            "announcements",
+            "login",
+            "logout",
+            "imagine",
+            "imagine-video",
+            "gboom",
+        ] {
+            assert!(
+                registry.get(command).is_none(),
+                "/{command} must not leak into Whale"
+            );
+        }
     }
     #[test]
     fn usage_hidden_when_command_not_visible() {
@@ -632,19 +640,27 @@ mod tests {
         );
     }
     #[test]
-    fn cost_aliases_usage() {
+    fn native_mission_commands_are_registered() {
         let reg = CommandRegistry::new(builtin_commands());
-        assert_eq!(reg.get("cost").expect("/cost").name(), "usage");
+        for command in [
+            "init",
+            "run",
+            "review",
+            "code-review",
+            "audit",
+            "security-review",
+            "swarm",
+            "effort",
+            "thinking",
+            "reasoning",
+        ] {
+            assert!(reg.get(command).is_some(), "/{command} must be registered");
+        }
     }
     #[test]
     fn debug_is_registered_and_executable() {
         let reg = CommandRegistry::new(builtin_commands());
         assert!(reg.get("debug").is_some(), "/debug must be executable");
-    }
-    #[test]
-    fn gboom_is_registered_and_executable() {
-        let reg = CommandRegistry::new(builtin_commands());
-        assert!(reg.get("gboom").is_some(), "/gboom must be executable");
     }
     #[test]
     fn gboom_is_invisible() {
@@ -733,16 +749,14 @@ mod tests {
         assert!(reg.get("recap").is_none());
     }
     #[test]
-    fn voice_hidden_by_default_in_registry_until_revealed() {
+    fn voice_is_not_registered_in_whale() {
         let mut reg = CommandRegistry::new(builtin_commands());
+        assert!(reg.get("voice").is_none());
+        reg.set_voice_visible(true);
         assert!(
             reg.get("voice").is_none(),
-            "/voice must be fail-closed until set_voice_visible(true)"
+            "an inherited capability gate must not re-register /voice"
         );
-        reg.set_voice_visible(true);
-        assert!(reg.get("voice").is_some());
-        reg.set_voice_visible(false);
-        assert!(reg.get("voice").is_none());
     }
     /// Every pager builtin trigger key must appear in the shell's
     /// `PAGER_COMMAND_KEYS`. Add new names there when adding a pager builtin.

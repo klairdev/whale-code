@@ -21,6 +21,10 @@ use reqwest::header::{
 };
 use serde::Serialize;
 
+use whale_deepseek::{
+    DeepSeekModel, InferenceRoute, ReasoningEffort as DeepSeekReasoningEffort, RequestPolicy,
+    ThinkingMode, ValidatedRequestPolicy,
+};
 use xai_grok_sampling_types::error::{
     parse_error_code, try_parse_stream_error, user_facing_api_error_message,
 };
@@ -39,11 +43,21 @@ use xai_grok_auth::bearer_suffix;
 pub use xai_grok_sampling_types::ApiBackend;
 
 /// Process-level fallback for the `x-grok-client-identifier` header.
-const DEFAULT_CLIENT_IDENTIFIER: &str = "grok-shell";
+const DEFAULT_CLIENT_IDENTIFIER: &str = "whale";
 
 /// Product identifier baked into User-Agent strings.
-const AGENT_PRODUCT: &str = "grok-shell";
+const AGENT_PRODUCT: &str = "whale";
 const ANTHROPIC_DEFAULT_MAX_TOKENS: u32 = 128_000;
+
+fn map_deepseek_effort(
+    effort: DeepSeekReasoningEffort,
+) -> xai_grok_sampling_types::ReasoningEffort {
+    match effort {
+        DeepSeekReasoningEffort::Low => xai_grok_sampling_types::ReasoningEffort::Low,
+        DeepSeekReasoningEffort::High => xai_grok_sampling_types::ReasoningEffort::High,
+        DeepSeekReasoningEffort::Max => xai_grok_sampling_types::ReasoningEffort::Max,
+    }
+}
 
 /// Per-request `x-grok-*` headers. Optional fields are skipped when empty/`None`.
 struct GrokRequestHeaders<'a> {
@@ -326,6 +340,8 @@ pub struct SamplingClient {
     header_injector: Option<crate::config::SharedHeaderInjector>,
     /// Endpoint URL builder, resolved once from `base_url` + `query_params`.
     endpoint: EndpointTemplate,
+    /// Present only for Whale's DeepSeek-native construction path.
+    deepseek: Option<DeepSeekDefaults>,
 }
 
 impl std::fmt::Debug for SamplingClient {
@@ -338,6 +354,7 @@ impl std::fmt::Debug for SamplingClient {
                 &self.attribution_callback.is_some(),
             )
             .field("has_bearer_resolver", &self.bearer_resolver.is_some())
+            .field("deepseek", &self.deepseek)
             .finish()
     }
 }
@@ -352,6 +369,13 @@ struct ClientDefaults {
     auth_scheme: AuthScheme,
     stream_tool_calls: bool,
     doom_loop_recovery: Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy>,
+}
+
+#[derive(Clone, Debug)]
+struct DeepSeekDefaults {
+    model: DeepSeekModel,
+    route: InferenceRoute,
+    policy: ValidatedRequestPolicy,
 }
 
 /// Endpoint URL builder, resolved once at client construction so each request
@@ -525,6 +549,41 @@ impl SamplingClient {
     /// pre-computes the default request headers. This does not perform
     /// any network I/O.
     pub fn new(config: SamplerConfig) -> Result<Self> {
+        let Ok(model) = config.model.parse::<DeepSeekModel>() else {
+            // Kept as an internal compatibility seam for inherited sampler
+            // tests and libraries. The Whale executable filters its runtime
+            // model catalog before this layer, then `new_deepseek` pins the
+            // direct endpoint and revalidates the model on every request.
+            return Self::new_generic(config);
+        };
+        let reasoning_effort = match config.reasoning_effort {
+            None | Some(xai_grok_sampling_types::ReasoningEffort::High) => {
+                Some(DeepSeekReasoningEffort::High)
+            }
+            Some(xai_grok_sampling_types::ReasoningEffort::Low) => {
+                Some(DeepSeekReasoningEffort::Low)
+            }
+            Some(xai_grok_sampling_types::ReasoningEffort::Max) => {
+                Some(DeepSeekReasoningEffort::Max)
+            }
+            Some(_) => {
+                return Err(SamplingError::InvalidConfiguration(
+                    "DeepSeek V4 accepts only native low, high, or max reasoning effort",
+                ));
+            }
+        };
+        Self::new_deepseek(
+            config,
+            model,
+            InferenceRoute::Direct,
+            RequestPolicy {
+                thinking: ThinkingMode::Enabled,
+                reasoning_effort,
+            },
+        )
+    }
+
+    fn new_generic(config: SamplerConfig) -> Result<Self> {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if let Some(ref api_key) = config.api_key {
@@ -673,7 +732,84 @@ impl SamplingClient {
             bearer_resolver: config.bearer_resolver,
             header_injector: config.header_injector,
             endpoint,
+            deepseek: None,
         })
+    }
+
+    /// Construct the canonical Whale transport for DeepSeek inference.
+    ///
+    /// This is deliberately stricter than the inherited generic constructor:
+    /// the route and model are closed enums, the request policy is validated
+    /// against current DeepSeek capabilities, and xAI-specific headers are
+    /// removed before any request can be sent.
+    pub fn new_deepseek(
+        mut config: SamplerConfig,
+        model: DeepSeekModel,
+        route: InferenceRoute,
+        policy: RequestPolicy,
+    ) -> Result<Self> {
+        if config.api_backend != ApiBackend::ChatCompletions {
+            return Err(SamplingError::InvalidConfiguration(
+                "DeepSeek native transport requires the Chat Completions backend",
+            ));
+        }
+
+        if !route.capabilities().conformance_verified {
+            return Err(SamplingError::InvalidConfiguration(
+                "DeepSeek gateway route has not passed Whale conformance verification",
+            ));
+        }
+
+        let policy = policy.validate(model).map_err(|_| {
+            SamplingError::InvalidConfiguration(
+                "DeepSeek request policy is not supported by the selected model",
+            )
+        })?;
+        let capabilities = model.capabilities();
+
+        if config
+            .max_completion_tokens
+            .is_some_and(|value| value > capabilities.max_output_tokens)
+        {
+            return Err(SamplingError::InvalidConfiguration(
+                "DeepSeek max completion tokens exceed the selected model limit",
+            ));
+        }
+
+        config.base_url = route.base_url().to_string();
+        config.model = route.wire_model_id(model).to_string();
+        config.context_window = capabilities.context_window_tokens;
+        config.auth_scheme = AuthScheme::Bearer;
+        config.reasoning_effort = policy.reasoning_effort.map(map_deepseek_effort);
+        config.origin_client = Some(OriginClientInfo {
+            product: AGENT_PRODUCT.to_string(),
+            version: Some(agent_version()),
+        });
+        config.client_identifier = None;
+        config.client_version = None;
+        config.deployment_id = None;
+        config.user_id = None;
+
+        if policy.thinking.mode == ThinkingMode::Enabled {
+            config.temperature = None;
+            config.top_p = None;
+        }
+
+        let mut client = Self::new_generic(config)?;
+        for header in [
+            "x-grok-client-version",
+            "x-grok-client-identifier",
+            "x-grok-deployment-id",
+            "x-grok-user-id",
+        ] {
+            client.default_headers.remove(header);
+        }
+        client.deepseek = Some(DeepSeekDefaults {
+            model,
+            route,
+            policy,
+        });
+        Ok(client)
     }
 
     /// The configured API backend for this client.
@@ -859,6 +995,34 @@ impl SamplingClient {
             request.top_p = self.defaults.top_p;
         }
 
+        if let Some(deepseek) = &self.deepseek {
+            let expected_model = deepseek.route.wire_model_id(deepseek.model);
+            if request.model.as_deref() != Some(expected_model) {
+                return Err(SamplingError::InvalidConfiguration(
+                    "per-request model overrides are forbidden for DeepSeek native clients",
+                ));
+            }
+
+            if request
+                .max_tokens
+                .is_some_and(|value| value > deepseek.model.capabilities().max_output_tokens)
+            {
+                return Err(SamplingError::InvalidConfiguration(
+                    "DeepSeek max tokens exceed the selected model limit",
+                ));
+            }
+
+            request.thinking = Some(deepseek.policy.thinking);
+            request.reasoning_effort = deepseek.policy.reasoning_effort.map(map_deepseek_effort);
+
+            if deepseek.policy.thinking.mode == ThinkingMode::Enabled {
+                request.temperature = None;
+                request.top_p = None;
+                request.frequency_penalty = None;
+                request.presence_penalty = None;
+            }
+        }
+
         Ok(request)
     }
 
@@ -943,7 +1107,12 @@ impl SamplingClient {
             builder,
             sent_bearer,
         } = self.post(self.endpoint("chat/completions"));
-        let http_request = grok_headers.apply(builder).json(&payload);
+        let builder = if self.deepseek.is_some() {
+            builder
+        } else {
+            grok_headers.apply(builder)
+        };
+        let http_request = builder.json(&payload);
 
         let response = http_request.send().await.map_err(|e| {
             // Log at debug level; errors are surfaced to the caller.
@@ -1003,8 +1172,12 @@ impl SamplingClient {
             builder,
             sent_bearer,
         } = self.post(self.endpoint("chat/completions"));
-        let http_request = grok_headers
-            .apply(builder)
+        let builder = if self.deepseek.is_some() {
+            builder
+        } else {
+            grok_headers.apply(builder)
+        };
+        let http_request = builder
             .header(ACCEPT, HeaderValue::from_static("text/event-stream"))
             .json(&streaming_request);
 
@@ -2175,6 +2348,112 @@ mod tests {
         }
     }
 
+    #[test]
+    fn deepseek_native_client_locks_route_model_and_wire_policy() {
+        let mut config = minimal_config();
+        config.base_url = "https://legacy.example.test".to_string();
+        config.model = "legacy-model".to_string();
+        config.temperature = Some(0.8);
+        config.top_p = Some(0.9);
+        config.client_identifier = Some("legacy-client".to_string());
+        config.client_version = Some("legacy-version".to_string());
+        config.deployment_id = Some("legacy-deployment".to_string());
+        config.user_id = Some("legacy-user".to_string());
+
+        let client = SamplingClient::new_deepseek(
+            config,
+            DeepSeekModel::V4Pro,
+            InferenceRoute::Direct,
+            RequestPolicy {
+                thinking: ThinkingMode::Enabled,
+                reasoning_effort: Some(DeepSeekReasoningEffort::Max),
+            },
+        )
+        .expect("build DeepSeek client");
+
+        assert_eq!(client.base_url, "https://api.deepseek.com");
+        assert_eq!(client.defaults.model, "deepseek-v4-pro");
+        assert_eq!(client.defaults.temperature, None);
+        assert_eq!(client.defaults.top_p, None);
+        assert_eq!(client.defaults.api_backend, ApiBackend::ChatCompletions);
+        assert_eq!(
+            client
+                .default_headers
+                .get(USER_AGENT)
+                .and_then(|value| value.to_str().ok()),
+            Some(user_agent_string_for(&OriginClientInfo {
+                product: "whale".to_string(),
+                version: Some(agent_version()),
+            }))
+            .as_deref()
+        );
+        for forbidden in [
+            "x-grok-client-version",
+            "x-grok-client-identifier",
+            "x-grok-deployment-id",
+            "x-grok-user-id",
+        ] {
+            assert!(!client.default_headers.contains_key(forbidden));
+        }
+
+        let mut request =
+            ChatCompletionRequest::from_messages(vec![ChatRequestMessage::user("make the change")]);
+        request.temperature = Some(1.0);
+        request.top_p = Some(1.0);
+        request.frequency_penalty = Some(0.5);
+        request.presence_penalty = Some(0.5);
+        let request = client.apply_defaults(request).expect("apply defaults");
+
+        assert_eq!(request.model.as_deref(), Some("deepseek-v4-pro"));
+        assert_eq!(request.thinking, Some(ThinkingMode::Enabled.into()));
+        assert_eq!(
+            request.reasoning_effort,
+            Some(xai_grok_sampling_types::ReasoningEffort::Max)
+        );
+        assert_eq!(request.temperature, None);
+        assert_eq!(request.top_p, None);
+        assert_eq!(request.frequency_penalty, None);
+        assert_eq!(request.presence_penalty, None);
+    }
+
+    #[test]
+    fn deepseek_native_client_rejects_unverified_gateways() {
+        for route in [InferenceRoute::OpenCode, InferenceRoute::OpenRouter] {
+            let result = SamplingClient::new_deepseek(
+                minimal_config(),
+                DeepSeekModel::V4Flash,
+                route,
+                RequestPolicy::default(),
+            );
+            assert!(matches!(
+                result,
+                Err(SamplingError::InvalidConfiguration(
+                    "DeepSeek gateway route has not passed Whale conformance verification"
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn deepseek_native_client_rejects_request_model_override() {
+        let client = SamplingClient::new_deepseek(
+            minimal_config(),
+            DeepSeekModel::V4Flash,
+            InferenceRoute::Direct,
+            RequestPolicy::default(),
+        )
+        .expect("build DeepSeek client");
+        let request =
+            ChatCompletionRequest::new("not-deepseek", vec![ChatRequestMessage::user("hello")]);
+
+        assert!(matches!(
+            client.apply_defaults(request),
+            Err(SamplingError::InvalidConfiguration(
+                "per-request model overrides are forbidden for DeepSeek native clients"
+            ))
+        ));
+    }
+
     /// Verify the serialized shape of StreamingChatRequest matches the
     /// expected wire format: all ChatCompletionRequest fields flattened at
     /// top level, plus `stream: true` and `stream_options.include_usage: true`.
@@ -2193,6 +2472,7 @@ mod tests {
             tool_choice: None,
             search_parameters: None,
             response_format: None,
+            thinking: None,
             reasoning_effort: None,
             x_grok_conv_id: None,
             x_grok_req_id: None,
@@ -2462,8 +2742,8 @@ mod tests {
             version: None,
         };
         let ua = user_agent_string_for(&origin);
-        // No slash between product and the grok-shell agent product.
-        assert!(ua.starts_with("my-client grok-shell/"));
+        // No slash between product and the Whale agent product.
+        assert!(ua.starts_with("my-client whale/"));
     }
 
     #[test]

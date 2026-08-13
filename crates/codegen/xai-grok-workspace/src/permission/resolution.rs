@@ -1,4 +1,4 @@
-//! Permission resolution engine: merges native `.grok/config.toml`,
+//! Permission resolution engine: merges native `.whale/config.toml`,
 //! managed/enterprise settings, and (via `claude_settings`) `.claude`
 //! settings into the effective `PermissionConfig`; MCP/marketplace
 //! allowlists; always-approve policy.
@@ -190,7 +190,7 @@ fn extract_toml_permissions(
 
 /// Load `[permission]` rules from requirements.toml layers. Trust keys on the
 /// `is_system` flag (set at load, never from `path`): system → `SystemRequirements`,
-/// user `~/.grok` → `Requirements`, so [`is_admin_source`] trusts only the root tier.
+/// user `~/.whale` → `Requirements`, so [`is_admin_source`] trusts only the root tier.
 fn load_requirements_permissions() -> Vec<Sourced<PermissionRule>> {
     xai_grok_config::requirements_layers()
         .into_iter()
@@ -211,8 +211,8 @@ fn load_requirements_permissions() -> Vec<Sourced<PermissionRule>> {
 
 /// Load `[permission]` rules from native Grok TOML config files:
 ///
-///   * `~/.grok/config.toml` (lowest priority)
-///   * Each `.grok/config.toml` from the git repo root down to `cwd`
+///   * `~/.whale/config.toml` (lowest priority)
+///   * Each `.whale/config.toml` from the git repo root down to `cwd`
 ///     (highest priority last) — same walk as folder-trust's
 ///     [`crate::project_config::find_project_configs`] so detector and loader
 ///     cannot disagree on which project configs exist.
@@ -222,7 +222,7 @@ fn load_requirements_permissions() -> Vec<Sourced<PermissionRule>> {
 fn load_config_toml_permissions(cwd: &Path, project_trusted: bool) -> Vec<Sourced<PermissionRule>> {
     let mut rules = Vec::new();
 
-    // Global `~/.grok/config.toml` first (lowest priority within this layer).
+    // Global `~/.whale/config.toml` first (lowest priority within this layer).
     // Gated on user_grok_home() so a project's .grok/config.toml is never read as
     // global permissions when neither GROK_HOME nor a home dir resolves.
     if let Some(global_path) = xai_grok_config::user_grok_home().map(|g| g.join("config.toml"))
@@ -242,7 +242,7 @@ fn load_config_toml_permissions(cwd: &Path, project_trusted: bool) -> Vec<Source
 
     // Project-scoped configs walking from git root down to cwd, gated on trust.
     // An untrusted clone must not contribute allow/deny/ask rules via
-    // `.grok/config.toml` (same gate as project `.claude/settings.json`).
+    // `.whale/config.toml` (same gate as project `.claude/settings.json`).
     if project_trusted {
         for path in crate::project_config::find_project_configs(cwd) {
             match xai_grok_config::load_config_file(&path) {
@@ -284,7 +284,7 @@ fn managed_config_permissions(
 /// `Allow Edit` rule appended to the Claude rules.
 ///
 /// `project_trusted` gates project-tier `.claude/settings.json` and
-/// `.grok/config.toml` permission rules (mirrors [`load_claude_env_with_project`]).
+/// `.whale/config.toml` permission rules (mirrors [`load_claude_env_with_project`]).
 /// Global/user/admin tiers always load. Callers pass the folder-trust bridge
 /// verdict for local sessions; hub/cloud defaults trusted.
 pub async fn resolve_permission_config_with_fallback(
@@ -413,7 +413,7 @@ struct ResolveInputs<'a> {
     managed: &'a ManagedSettings,
     managed_config_rules: Vec<Sourced<PermissionRule>>,
     /// Folder-trust verdict for `cwd`. When false, project-tier
-    /// `.claude/settings.json` / `.grok/config.toml` permission rules are dropped
+    /// `.claude/settings.json` / `.whale/config.toml` permission rules are dropped
     /// (global/user/admin tiers still load).
     project_trusted: bool,
 }
@@ -451,7 +451,7 @@ impl ResolveInputs<'static> {
 /// (`[ui] disable_bypass_permissions_mode = true`). Pair managed `dontAsk` with
 /// that pin when org policy must not be bypassable by `--always-approve`.
 ///
-/// `project_trusted` gates project-tier Claude settings and `.grok/config.toml`
+/// `project_trusted` gates project-tier Claude settings and `.whale/config.toml`
 /// permission rules the same way [`load_claude_env_with_project`] gates env.
 /// Without this, an untrusted clone can ship `defaultMode: bypassPermissions`
 /// or broad allow rules and disable approval prompts.
@@ -990,7 +990,7 @@ fn requirements_lock_bool(ui: Option<&toml::Value>, key: &str, path: &Path) -> O
 }
 
 /// Pure form of [`yolo_disabled_by_policy`] over pre-loaded layers (testable
-/// without `~/.grok`); `path` only names the layer in a non-bool warning.
+/// without `~/.whale`); `path` only names the layer in a non-bool warning.
 fn resolve_yolo_policy_block<'a>(
     requirement_layers: impl Iterator<Item = (&'a Path, &'a toml::Value)>,
 ) -> Option<&'static str> {
@@ -1937,7 +1937,7 @@ mod tests {
         // per-key assertions hold without isolating HOME.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home_guard = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home_guard = EnvVarGuard::set("WHALE_HOME", home.path());
         let _marker_guard = EnvVarGuard::unset("_GROK_CLAUDE_MARKER_OVERRIDE");
         let tmp = tempfile::tempdir().unwrap();
         let claude_dir = tmp.path().join(".claude");
@@ -1970,7 +1970,7 @@ mod tests {
         // can trip the empty-map assertion.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home_guard = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home_guard = EnvVarGuard::set("WHALE_HOME", home.path());
         let _real_home_guard = EnvVarGuard::set("HOME", home.path());
         let _marker_guard = EnvVarGuard::unset("_GROK_CLAUDE_MARKER_OVERRIDE");
         let tmp = tempfile::tempdir().unwrap();
@@ -1987,7 +1987,7 @@ mod tests {
         // unique key keeps it independent of the host's real `~/.claude`.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home_guard = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home_guard = EnvVarGuard::set("WHALE_HOME", home.path());
         let _marker_guard = EnvVarGuard::unset("_GROK_CLAUDE_MARKER_OVERRIDE");
         let tmp = tempfile::tempdir().unwrap();
         let claude_dir = tmp.path().join(".claude");
@@ -2891,7 +2891,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home_guard = EnvVarGuard::set("HOME", home.path());
-        let _grok_guard = EnvVarGuard::set("GROK_HOME", home.path());
+        let _grok_guard = EnvVarGuard::set("WHALE_HOME", home.path());
         let _marker_guard = EnvVarGuard::unset("_GROK_CLAUDE_MARKER_OVERRIDE");
 
         // Global user-tier allow (must survive untrusted project).
@@ -2944,7 +2944,7 @@ mod tests {
         );
     }
 
-    /// Untrusted clone must not contribute project `.grok/config.toml` [permission].
+    /// Untrusted clone must not contribute project `.whale/config.toml` [permission].
     ///
     /// Sync + `block_on` so `ENV_LOCK` is not held across `.await` (clippy
     /// `await_holding_lock`). Does not assert exact global rule counts:
@@ -2957,7 +2957,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home_guard = EnvVarGuard::set("HOME", home.path());
-        let _grok_guard = EnvVarGuard::set("GROK_HOME", home.path());
+        let _grok_guard = EnvVarGuard::set("WHALE_HOME", home.path());
         let _marker_guard = EnvVarGuard::unset("_GROK_CLAUDE_MARKER_OVERRIDE");
 
         // Global allow (survives untrusted project when GROK_HOME resolves here).
@@ -2972,7 +2972,7 @@ allow = ["Bash(git status)"]
         let tmp = tempfile::tempdir().unwrap();
         // Bound project discovery to this temp dir (canonical walker uses git root).
         git2::Repository::init(tmp.path()).expect("git init");
-        let grok = tmp.path().join(".grok");
+        let grok = tmp.path().join(".whale");
         std::fs::create_dir_all(&grok).unwrap();
         std::fs::write(
             grok.join("config.toml"),
@@ -3459,7 +3459,7 @@ allow = ["Bash(evil *)"]
     #[test]
     fn admin_source_trusts_only_root_owned_tiers() {
         // Only managed-settings and the system-dir requirements layer are admin;
-        // the user-writable `~/.grok/requirements.toml` is not, despite its path.
+        // the user-writable `~/.whale/requirements.toml` is not, despite its path.
         let p = std::path::PathBuf::from("x");
         assert!(is_admin_source(&RequirementSource::ManagedSettings {
             path: p.clone()
@@ -3468,7 +3468,7 @@ allow = ["Bash(evil *)"]
             path: "/etc/grok/requirements.toml".into(),
         }));
         assert!(!is_admin_source(&RequirementSource::Requirements {
-            path: "/home/u/.grok/requirements.toml".into(),
+            path: "/home/u/.whale/requirements.toml".into(),
         }));
         assert!(!is_admin_source(&RequirementSource::ManagedConfig {
             path: "/etc/grok/managed_config.toml".into(),
@@ -3502,7 +3502,7 @@ allow = ["Bash(evil *)"]
             sourced(
                 allow_any(Some("**/*")),
                 RequirementSource::Requirements {
-                    path: "/home/u/.grok/requirements.toml".into(),
+                    path: "/home/u/.whale/requirements.toml".into(),
                 },
             ),
             // Managed config: defaults tier, untrusted even from /etc/grok.
@@ -3581,7 +3581,7 @@ allow = ["Bash(evil *)"]
     fn drop_untrusted_freeform_catchalls_respects_source_and_scope() {
         let sourced = |value, source| Sourced { value, source };
         let untrusted = || RequirementSource::Requirements {
-            path: "/home/u/.grok/requirements.toml".into(),
+            path: "/home/u/.whale/requirements.toml".into(),
         };
         let admin = || RequirementSource::SystemRequirements {
             path: "/etc/grok/requirements.toml".into(),

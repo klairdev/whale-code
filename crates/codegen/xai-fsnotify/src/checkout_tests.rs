@@ -6,19 +6,15 @@ use tempfile::TempDir;
 fn workspace() -> TempDir {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
-    git2::Repository::init(root).unwrap();
-    fs::write(
-        root.join(".gitmodules"),
-        "[submodule \"deps/lib\"]\n\tpath = deps/lib\n\turl = ../lib.git\n",
-    )
-    .unwrap();
-
+    let repository = git2::Repository::init(root).unwrap();
+    // Build a genuine gitlink fixture. Hand-writing only `.gitmodules` and a
+    // `.git` indirection does not populate libgit2's submodule metadata and
+    // can therefore test a state that Git itself never creates.
+    let submodule = repository
+        .submodule("../lib.git", Path::new("deps/lib"), true)
+        .unwrap();
+    drop(submodule);
     fs::create_dir_all(root.join("deps/lib/src")).unwrap();
-    fs::write(
-        root.join("deps/lib/.git"),
-        "gitdir: ../../.git/modules/lib\n",
-    )
-    .unwrap();
 
     fs::create_dir_all(root.join("vendor/upstream/.git")).unwrap();
 
