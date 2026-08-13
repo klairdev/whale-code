@@ -1,40 +1,60 @@
 # Whale Code
 
-```text
-⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣠⣤⣤⣄
-⠀⣠⡾⠛⣦⠀⠀⠀⠀⢀⣴⣿⣿⣿⣿⣿⣿⣆
-⢰⡟⠀⠀⠘⢷⣤⣤⣴⣿⣿⣿⣿⣿⣿⡿⠛⠁
-⠀⠻⣦⣀⣴⠟⠉⠙⢿⣿⣿⣿⣿⠟⠁
-⠀⠀⠈⠉⠁⠀⠀⠀⠀⠙⠻⠿⠋
+<p align="center">
+  <img src="assets/whale-code-hero.png" alt="Whale Code terminal interface" width="100%">
+</p>
+
+<p align="center">
+  <strong>DeepSeek with hands.</strong><br>
+  A DeepSeek-native coding agent for the terminal.
+</p>
+
+Whale Code explores repositories, edits files, runs commands, manages isolated
+Git worktrees, uses MCP servers and plugins, delegates bounded specialist
+agents, and verifies its work through an interactive TUI or headless CLI.
+
+It is intentionally **DeepSeek-only**: the model catalog, request shape,
+thinking controls, context policy, orchestration, and recovery behavior are
+designed for DeepSeek rather than retrofitted from a generic multi-model agent.
+
+## Start here
+
+```sh
+# Build from source
+cargo install dotslash --locked --version 0.5.7
+cargo build -p xai-grok-pager-bin --release --locked
+install -m 0755 target/release/whale ~/.local/bin/whale
+
+# Authenticate, then give Whale a real engineering task
+whale login
+whale run "inspect this repository and propose the next safe change"
 ```
 
-**DeepSeek with hands. Release the pod.**
+See [Installation](docs/INSTALL.md) for platform-specific build steps.
 
-## What Whale Code is
+## Why Whale
 
-Whale Code is an open-source, DeepSeek-native coding agent for the terminal.
-It explores repositories, edits files, runs commands, manages Git worktrees,
-uses MCP servers and plugins, delegates to specialist agents, and verifies its
-own work through an interactive TUI or a headless CLI.
+- **Native DeepSeek reasoning.** Sends DeepSeek's `thinking` object, exposes
+  `low`, `high`, and `max` reasoning effort, and preserves
+  `reasoning_content` across tool-call turns.
+- **Bounded multi-agent work.** `run`, `review`, `audit`, and `swarm` missions
+  use specialist roles and isolated worktrees, with hard limits on agents,
+  turns, permissions, and sandbox access.
+- **Terminal-first and scriptable.** Use the full-screen TUI, a minimal native
+  scrollback renderer, or headless text, JSON, JSONL, ACP, and server modes.
+- **Extensible without surrendering control.** Supports MCP, Agent Skills,
+  plugins, hooks, and custom agents. Marketplace installs require commit-SHA
+  pins by default.
+- **Local by default.** Project state stays in `.whale/`; user state stays in
+  `~/.whale/`; API keys are read from `DEEPSEEK_API_KEY` or the OS credential
+  vault and never written to config or session files.
+- **No inherited xAI cloud paths.** xAI authentication, billing, sharing,
+  telemetry, managed model refresh, automatic updates, and hosted search are
+  disabled in this distribution.
 
-Whale is not a generic model wrapper. Its model catalog, request shape,
-reasoning controls, context policy, orchestration, and recovery behavior are
-designed around DeepSeek.
-
-## Why it exists
-
-DeepSeek users deserve an agent built for the model, not a wrapper retrofitted
-around it. Most coding agents bolt DeepSeek onto a harness designed for another
-provider: prompt templates, request shapes, and reasoning controls still carry
-that provider's assumptions, and its cloud services stay wired into the
-product.
-
-Whale takes the opposite approach: everything from the model catalog to
-recovery behavior is DeepSeek-native, and there is no vendor cloud to depend
-on, authenticate against, or phone home to. Rather than rebuild a terminal,
-sandbox, and tool runtime from scratch, Whale began from the public Grok Build
-harness — then removed every xAI service path and replaced the provider
-assumptions with a fail-closed DeepSeek policy (see [Fork origin](#fork-origin)).
+Whale Code began from the public Grok Build harness, then replaced its provider
+assumptions with a fail-closed DeepSeek policy. See
+[Fork origin](#fork-origin) for the exact provenance and scope.
 
 ## Product contract
 
@@ -62,12 +82,10 @@ assumptions with a fail-closed DeepSeek policy (see [Fork origin](#fork-origin))
 
 ### Prebuilt binaries
 
-Download the archive for your platform from
+Prebuilt archives will be published through
 [GitHub Releases](https://github.com/klairdev/whale-code/releases): `.tar.gz`
-on macOS and Linux, `.zip` on Windows, each released with a SHA-256 checksum.
-Verify the checksum before extracting, then put `whale` (`whale.exe` on
-Windows) on your `PATH`. See [docs/INSTALL.md](docs/INSTALL.md) for
-per-platform commands.
+on macOS and Linux, `.zip` on Windows, each with a SHA-256 checksum. Until
+then, build from source below.
 
 ### Build from source
 
