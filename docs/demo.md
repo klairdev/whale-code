@@ -301,12 +301,11 @@ bash scripts/demo.sh
 ```
 
 `scripts/demo.sh` resolves the binary in this order: `$WHALE`, then
-`$PWD/target/release/whale`, then the shared CI release build under
-`/Users/hamzahaltaei/.whale/worktrees/outputs-whale-code/work/target/release/whale`
-— and exits with a helpful error if none exists. It runs the exact keyless
-sequence above against an isolated throwaway `WHALE_HOME` (so it always shows
-the clean, keyless state and never touches your real `~/.whale`), truncating
-long outputs with an explicit `... (truncated: N of M lines)` marker.
+`$PWD/target/release/whale` — and exits with a helpful error if neither
+exists. It runs the exact keyless sequence above against an isolated
+throwaway `WHALE_HOME` (so it always shows the clean, keyless state and never
+touches your real `~/.whale`), truncating long outputs with an explicit
+`... (truncated: N of M lines)` marker.
 
 ## Re-capturing the recording
 

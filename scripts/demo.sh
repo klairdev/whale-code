@@ -9,12 +9,8 @@
 # Binary resolution order:
 #   1. $WHALE (explicit override)
 #   2. $PWD/target/release/whale (a local release build)
-#   3. The shared CI release build at
-#      /Users/hamzahaltaei/.whale/worktrees/outputs-whale-code/work/target/release/whale
 # Anything else exits with a helpful error.
 set -euo pipefail
-
-readonly DEMO_SHARED_BINARY="/Users/hamzahaltaei/.whale/worktrees/outputs-whale-code/work/target/release/whale"
 
 resolve_whale() {
     if [ -n "${WHALE:-}" ]; then
@@ -27,10 +23,6 @@ resolve_whale() {
     fi
     if [ -x "$PWD/target/release/whale" ]; then
         printf '%s\n' "$PWD/target/release/whale"
-        return 0
-    fi
-    if [ -x "$DEMO_SHARED_BINARY" ]; then
-        printf '%s\n' "$DEMO_SHARED_BINARY"
         return 0
     fi
     cat >&2 <<'EOF'

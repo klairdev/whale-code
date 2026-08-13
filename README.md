@@ -288,8 +288,8 @@ cannot add a non-DeepSeek model or redirect the direct inference route.
 Watch a scripted, keyless walkthrough of the v1.0.1 CLI: `asciinema play docs/demo.cast`
 — captured headlessly from the release binary with the repo's own PTY harness (real
 program output, scripted command pacing; full transcripts in [docs/demo.md](docs/demo.md)).
-Replay it live with `bash scripts/demo.sh`: no API key needed; the script resolves `$WHALE`,
-a local release build, or the shared CI binary and runs in an isolated temp `WHALE_HOME`.
+Replay it live with `bash scripts/demo.sh`: no API key needed; the script resolves `$WHALE`
+or a local release build and runs in an isolated temp `WHALE_HOME`.
 
 ## Fork origin
 
