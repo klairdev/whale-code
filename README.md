@@ -285,17 +285,19 @@ cannot add a non-DeepSeek model or redirect the direct inference route.
 
 ## Demo
 
-A scripted walkthrough lives at [docs/demo.md](docs/demo.md) and is runnable
-via `scripts/demo.sh`. If present, a terminal recording of the same walkthrough
-appears at `docs/demo.cast`.
+Watch a scripted, keyless walkthrough of the v1.0.1 CLI: `asciinema play docs/demo.cast`
+— captured headlessly from the release binary with the repo's own PTY harness (real
+program output, scripted command pacing; full transcripts in [docs/demo.md](docs/demo.md)).
+Replay it live with `bash scripts/demo.sh`: no API key needed; the script resolves `$WHALE`,
+a local release build, or the shared CI binary and runs in an isolated temp `WHALE_HOME`.
 
 ## Fork origin
 
 Whale Code began from the public Grok Build harness
 ([`xai-org/grok-build`](https://github.com/xai-org/grok-build), pinned at
-commit `be713136d2a69080743a3f6b3c72077057e5948f` and recorded in
-[`SOURCE_REV`](SOURCE_REV)) to start from a mature terminal, sandbox, and tool
-runtime. Its xAI inference, authentication, billing, sharing, telemetry, and
+commit `be713136d2a69080743a3f6b3c72077057e5948f`; the upstream monorepo
+source revision is recorded in [`SOURCE_REV`](SOURCE_REV)) to start from a
+mature terminal, sandbox, and tool runtime. Its xAI inference, authentication, billing, sharing, telemetry, and
 update paths are all disabled in this distribution, and a fail-closed DeepSeek
 model policy replaced the provider assumptions at the composition boundary.
 Inherited `xai-grok-*` crate names are kept deliberately so upstream security

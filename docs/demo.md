@@ -31,6 +31,10 @@ and wrote a plain-text transcript plus a `.cast` file whose event timestamps
 are the real PTY chunk arrival times. Nothing was re-typed or edited into the
 recording.
 
+The recording was made from release build `c682268` of the same source tree;
+the shipped v1.0.1 binary reports its own (possibly later) source commit in
+`whale version --json`.
+
 The `$ whale ...` prompt lines you see in the cast are scripted echoes from
 the session script that drives the recording (this is a scripted demo, not a
 live typing session). **All program output in the recording is genuine output
